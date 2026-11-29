@@ -14,15 +14,17 @@ function fixture(options = {}) {
     field('castleLat').value = '34'; field('castleLng').value = '129';
     field('castleDescEditor').innerHTML = options.html || '';
     field('castleDesc').value = options.html || '';
+    const messages = [];
     const requests = [], alerts = [], button = {dataset:{}, textContent:'저장'}, form = {dataset:{}, querySelector:() => button, addEventListener(_name, fn) { this.submit = fn; }};
     let saved = null, closed = false;
     const context = vm.createContext({
-        document: { getElementById:field, querySelectorAll:() => [], createElement(tag) {
+        document: { getElementById:field, querySelectorAll:selector => selector.includes('button[type=') ? [button] : [], createElement(tag) {
             assert.equal(tag,'template'); let root;
             return { set innerHTML(html) { root = new DOMParser().parseFromString(`<body>${html.replace(/<img([^>]*?)(?<!\/)\s*>/gi,'<img$1/>')}</body>`,'text/xml').documentElement; },
                 get innerHTML() { return [...Array(root.childNodes.length)].map((_,i) => new XMLSerializer().serializeToString(root.childNodes[i])).join(''); },
-                content: {querySelectorAll:() => Array.from(root.getElementsByTagName('img')).filter(e=>e.hasAttribute('src'))} };
+                content: {querySelectorAll:() => Array.from(root.getElementsByTagName('img')).filter(e=>e.hasAttribute('src')).map(e=>{Object.defineProperty(e,'outerHTML',{get:()=>new XMLSerializer().serializeToString(e),configurable:true});return e;})} };
         } },
+        castles:options.castles || [], showToast:message=>messages.push(message), sanitizeHeroDescriptionHtml:value=>value,
         API_BASE_URL:'/api', token:'test-token', addCastleForm:form, editingCastleKey:'marker', cloningCastleOriginalName:null,
         markerTypeSelector:{querySelector:() => ({dataset:{type:'label'}})}, currentUser:{username:'관리자'}, contributions:[], editMarker:null,
         console:{log(){},warn(){},error(){}}, alert:message=>alerts.push(message),
@@ -30,6 +32,7 @@ function fixture(options = {}) {
         getCurrentYearMonth:()=>({year:1666,month:1}), updateMap(){}, renderEntityTokensInRichHtml:value=>value,
         window:{_currentDetailCastleId:'marker'},
         fetch:async(url, init)=>{
+            if (options.beforeRequest) await options.beforeRequest(url);
             const body=JSON.parse(init.body); requests.push({url,body,init});
             if(url.endsWith('/admin/upload-image')) return {ok:!options.failUpload, json:async()=>options.failUpload?{message:'이미지 저장소 연결 실패'}:{url:options.badUrl?'javascript:bad':`https://example.test/image-${requests.length}.png`}};
             return {ok:true,text:async()=>JSON.stringify({castle:{_id:'marker',...body}})};
@@ -37,7 +40,7 @@ function fixture(options = {}) {
     });
     vm.runInContext(section('    async function prepareMarkerDescriptionImages(', '    // 에디터 초기화'),context);
     vm.runInContext(section("    addCastleForm.addEventListener('submit'", '    // 성 휴지통으로 이동'),context);
-    return {context,requests,alerts,fields,button,form,get saved(){return saved;},get closed(){return closed;},
+    return {context,requests,alerts,messages,fields,button,form,get saved(){return saved;},get closed(){return closed;},
         submit:()=>form.submit({preventDefault(){}})};
 }
 
@@ -71,4 +74,26 @@ test('unsupported image or invalid upload URL never saves a silently stripped de
 test('removing description clears a currently open detail panel',async()=>{
     const f=fixture();f.fields['odp-desc']={innerHTML:'old image',style:{}};await f.submit();
     assert.equal(f.fields['odp-desc'].innerHTML,''); assert.equal(f.fields['odp-desc'].style.display,'none');
+});
+
+test('external header save button shows upload progress, blocks duplicate submit and restores after completion',async()=>{
+    let release;const gate=new Promise(resolve=>{release=resolve;});
+    const f=fixture({html:`<img src="${image}"/>`,beforeRequest:()=>gate});
+    const first=f.submit();assert.equal(f.button.disabled,true);assert.equal(f.button.textContent,'이미지 업로드 중…');
+    await f.submit();assert.equal(f.requests.length,0);release();await first;
+    assert.equal(f.requests.length,2);assert.equal(f.button.disabled,false);assert.equal(f.button.textContent,'저장');
+    assert.deepEqual(f.messages,['✅ 마커가 저장되었습니다.']);
+});
+test('cached marker callbacks resolve the newest saved description by stable ID without mixing same names',()=>{
+    const updated={_id:'marker',name:'대마도',desc:'<img src="https://example.test/saved.png"/>'};
+    const f=fixture({castles:[{_id:'other',name:'대마도',desc:'다른 마커'},updated]});
+    const stale={_id:'marker',name:'대마도',desc:'오래된 내용'};
+    assert.equal(f.context.resolveMarkerDetailRecord(stale),updated);
+    const missing={_id:'missing',name:'대마도'};assert.equal(f.context.resolveMarkerDetailRecord(missing),missing);
+});
+test('popup puts saved images before long text with lazy loading and keeps external links',()=>{
+    const f=fixture(),html='<p>긴 설명 <a href="https://example.test/source">출처</a></p><img src="https://example.test/map.png"/>';
+    const popup=f.context.renderMarkerPopupDescription(html);
+    assert.ok(popup.indexOf('<img')<popup.indexOf('긴 설명'));
+    assert.match(popup,/loading="lazy"/);assert.match(popup,/max-height:180px/);assert.match(popup,/map.png/);assert.match(popup,/href="https:\/\/example.test\/source"/);
 });

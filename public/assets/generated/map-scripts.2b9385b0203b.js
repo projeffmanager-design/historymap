@@ -2895,6 +2895,26 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
         element.style.display = desc ? '' : 'none';
     }
 
+    function resolveMarkerDetailRecord(castle) {
+        const id = castle?._id || castle?.id;
+        return (id && castles.find(item => String(item._id || item.id) === String(id))) || castle;
+    }
+
+    // 팝업에서는 첫 화면에 이미지 미리보기를 두고 긴 본문은 스크롤한다.
+    function renderMarkerPopupDescription(html) {
+        const template = document.createElement('template');
+        template.innerHTML = sanitizeHeroDescriptionHtml(html || '');
+        const previews = [];
+        for (const image of template.content.querySelectorAll('img[src]')) {
+            image.setAttribute('loading', 'lazy');
+            image.setAttribute('decoding', 'async');
+            image.setAttribute('style', 'display:block;width:100%;max-height:180px;object-fit:contain;border-radius:4px;margin:5px 0 8px;');
+            previews.push(image.outerHTML);
+            image.parentNode.removeChild(image);
+        }
+        return previews.join('') + renderEntityTokensInRichHtml(template.innerHTML);
+    }
+
     // 에디터 초기화 (폼 열 때 호출)
     function loadDescToEditor(htmlContent) {
         const editor = document.getElementById('castleDescEditor');
@@ -3119,6 +3139,8 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
     }
 
     async function openDetailPanel(castle, activeHistoryRecord, countryInfo) {
+        // 재사용 중인 지도 마커의 클릭 핸들러가 가진 과거 객체 대신 최신 저장본을 표시한다.
+        castle = resolveMarkerDetailRecord(castle);
         const panel = document.getElementById('object-detail-panel');
         if (!panel) return;
         window.prepareMobilePanelTransition?.('object');
@@ -4363,7 +4385,7 @@ function updateKingLabel(year, month) {
     }
 
     function buildCastleIndexPopup({ titleHtml, countryHtml = '', periodText = '', desc = '', photo = '', metaHtml = '', extraHtml = '', castleId, castleName }) {
-        const descHtml = desc ? `<p style="margin:0 0 7px 0;font-size:12px;color:#b8c8d4;white-space:pre-wrap;word-wrap:break-word;max-height:108px;overflow-y:auto;">${renderEntityTokensInRichHtml(stripImgTags(desc))}</p>` : '';
+        const descHtml = desc ? `<div style="margin:0 0 7px 0;font-size:12px;color:#b8c8d4;white-space:pre-wrap;word-wrap:break-word;max-height:320px;overflow-y:auto;">${renderMarkerPopupDescription(desc)}</div>` : '';
         const photoHtml = photo ? `<img src="${toRawImageUrl(photo)}" style="max-width:150px;max-height:100px;object-fit:cover;border-radius:4px;border:1px solid rgba(180,140,80,0.3);margin:2px 0 7px 0;display:block;">` : '';
         const primaryMetaHtml = (countryHtml || periodText) ? `<div style="font-size:11px;color:#9aabbd;display:flex;flex-direction:column;gap:3px;border-bottom:1px solid rgba(180,140,80,0.2);padding-bottom:6px;margin-bottom:7px;">
                 ${countryHtml}
@@ -18793,15 +18815,16 @@ const loadingMessages = [
           alert("경로 지점 2개 미만으로 저장됩니다. 지도에서 군대는 이동하지 않고 정적 위치에 표시됩니다.");
       }
       
-      const castleSubmitBtn = addCastleForm.querySelector('button[type="submit"]');
+      const castleSubmitButtons = Array.from(document.querySelectorAll('button[type="submit"][form="addCastleForm"], #addCastleForm button[type="submit"]'));
       addCastleForm.dataset.submitting = 'true';
-      if (castleSubmitBtn) {
+      castleSubmitButtons.forEach(castleSubmitBtn => {
           castleSubmitBtn.disabled = true;
           castleSubmitBtn.dataset.originalText = castleSubmitBtn.textContent;
-          castleSubmitBtn.textContent = '저장 중…';
-      }
+          castleSubmitBtn.textContent = /data:image\//i.test(data.desc) ? '이미지 업로드 중…' : '저장 중…';
+      });
       try {
           data.desc = await prepareMarkerDescriptionImages(data.desc);
+          castleSubmitButtons.forEach(button => { button.textContent = '저장 중…'; });
           const response = await fetch(url, {
               method: method,
               headers: {
@@ -18940,16 +18963,17 @@ const loadingMessages = [
               setTimeout(() => window._force3dMarkerRefresh?.(), 500);
           }
           cloningCastleOriginalName = null;
+          if (typeof showToast === 'function') showToast('✅ 마커가 저장되었습니다.', 'success');
       } catch (error) {
         console.error("Castle 저장 중 오류:", error);
         alert(`Castle 저장 실패: ${error.message}`);
       } finally {
         addCastleForm.dataset.submitting = 'false';
-        if (castleSubmitBtn) {
+        castleSubmitButtons.forEach(castleSubmitBtn => {
             castleSubmitBtn.disabled = false;
             castleSubmitBtn.textContent = castleSubmitBtn.dataset.originalText || (isUpdate ? '수정' : '추가');
             delete castleSubmitBtn.dataset.originalText;
-        }
+        });
       }
     });
 
@@ -19013,7 +19037,7 @@ const loadingMessages = [
         if (_cloneChip) _cloneChip.style.display = 'none';
         const _cloneVoiceSec = document.getElementById('castleVoiceSection');
         if (_cloneVoiceSec) _cloneVoiceSec.style.display = 'none';
-        document.querySelector('#addCastleForm button[type="submit"]').textContent = '추가';
+        document.querySelector('button[type="submit"][form="addCastleForm"]').textContent = '추가';
 
         // 🚩 [수정] 역사 기록 행 추가 제거 - 기존 데이터만 유지
         alert(`'${originalCastleName}'의 복제가 준비되었습니다. 기존 정보를 확인하고 '추가' 버튼을 눌러주세요.`);
@@ -31378,10 +31402,10 @@ kingSelect.addEventListener('change', () => {
                         clearTimeout(window._sharedPopupTimer);
                         // 이미 이 마커의 팝업이 열려 있으면 유지
                         if (window._sharedPopup3d && window._sharedPopup3d._castleKey === c._id) return;
-                        const markerDescription3d = getMarkerDescriptionAtTime(c, activeRec);
+                        const markerDescription3d = getMarkerDescriptionAtTime(resolveMarkerDetailRecord(c), activeRec);
                         const popupLift = Math.min(72, Math.max(30, Math.round(el.getBoundingClientRect().height) + 6));
                         const pop = window._openSharedPopup(_m, [c.lng, c.lat],
-                            `<div style="font-size:13px;color:#e8d9b8;padding:4px 2px;cursor:pointer;max-width:280px;">${politicalSymbol3d ? `<b style="color:#ffe39a;">${_escapeHistoryInline(politicalName3d)}</b>${politicalEthnicity3d ? `<br><span style="color:#a9d8c2;font-size:11px;">민족 · ${_escapeHistoryInline(politicalEthnicity3d)}</span>` : ''}<br><span style="color:#b8c8d4;font-size:11px;">거점 · ${_escapeHistoryInline(castleName3d)}</span>` : `<b>${_escapeHistoryInline(castleName3d)}</b>${ci ? `<br><span style="color:#7eb8e8;font-size:11px;">${_escapeHistoryInline(ci.name)}</span>` : ''}`}${markerDescription3d ? `<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(180,140,80,.28);color:#b8c8d4;font-size:12px;white-space:pre-wrap;line-height:1.5;">${renderEntityTokensInRichHtml(stripImgTags(markerDescription3d))}</div>` : ''}</div>`,
+                            `<div style="font-size:13px;color:#e8d9b8;padding:4px 2px;cursor:pointer;max-width:280px;">${politicalSymbol3d ? `<b style="color:#ffe39a;">${_escapeHistoryInline(politicalName3d)}</b>${politicalEthnicity3d ? `<br><span style="color:#a9d8c2;font-size:11px;">민족 · ${_escapeHistoryInline(politicalEthnicity3d)}</span>` : ''}<br><span style="color:#b8c8d4;font-size:11px;">거점 · ${_escapeHistoryInline(castleName3d)}</span>` : `<b>${_escapeHistoryInline(castleName3d)}</b>${ci ? `<br><span style="color:#7eb8e8;font-size:11px;">${_escapeHistoryInline(ci.name)}</span>` : ''}`}${markerDescription3d ? `<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(180,140,80,.28);color:#b8c8d4;font-size:12px;white-space:pre-wrap;line-height:1.5;max-height:320px;overflow-y:auto;">${renderMarkerPopupDescription(markerDescription3d)}</div>` : ''}</div>`,
                             { offset: { 'bottom': [0, -popupLift], 'bottom-left': [0, -popupLift], 'bottom-right': [0, -popupLift], 'top': [0, 10], 'left': [10, 0], 'right': [-10, 0] } }
                         );
                         pop._castleKey = c._id;
