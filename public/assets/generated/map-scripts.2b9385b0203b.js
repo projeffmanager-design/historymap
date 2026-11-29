@@ -2855,6 +2855,46 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
         }, 0);
     }
 
+    // 클립보드 이미지는 별도 파일로 저장하고 설명에는 URL만 남긴다.
+    // 업로드 실패 시 예외를 전달해 원본 편집 내용을 보존하고 마커 저장을 중단한다.
+    async function prepareMarkerDescriptionImages(html) {
+        if (!/data:image\//i.test(html || '')) return html || '';
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        const uploaded = new Map();
+        for (const image of template.content.querySelectorAll('img[src]')) {
+            const src = image.getAttribute('src') || '';
+            if (!/^data:image\//i.test(src)) continue;
+            const match = src.match(/^data:(image\/(?:png|jpe?g|gif|webp|avif|bmp));base64,([a-z0-9+/=\s]+)$/i);
+            if (!match) throw new Error('붙여넣은 이미지 형식을 읽을 수 없습니다. PNG 또는 JPEG 이미지로 다시 붙여넣어 주세요.');
+            if (!uploaded.has(src)) {
+                const mimeType = match[1].toLowerCase();
+                const response = await fetch(`${API_BASE_URL}/admin/upload-image`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                    body: JSON.stringify({
+                        filename: `marker-description-${Date.now()}-${uploaded.size}.${mimeType.split('/')[1]}`,
+                        contentBase64: match[2].replace(/\s/g, ''), mimeType
+                    })
+                });
+                const result = await response.json().catch(() => ({}));
+                if (!response.ok || !/^https?:\/\//i.test(result.url || '')) {
+                    throw new Error(`설명 이미지 업로드 실패: ${result.message || '잠시 후 다시 저장해 주세요.'}`);
+                }
+                uploaded.set(src, result.url);
+            }
+            image.setAttribute('src', uploaded.get(src));
+        }
+        return template.innerHTML;
+    }
+
+    function renderMarkerDetailDescription(desc) {
+        const element = document.getElementById('odp-desc');
+        if (!element) return;
+        element.innerHTML = desc ? renderEntityTokensInRichHtml(desc) : '';
+        element.style.display = desc ? '' : 'none';
+    }
+
     // 에디터 초기화 (폼 열 때 호출)
     function loadDescToEditor(htmlContent) {
         const editor = document.getElementById('castleDescEditor');
@@ -3234,15 +3274,7 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
         }
 
         // ── 설명 ──
-        const descEl = document.getElementById('odp-desc');
-        const desc = castle.desc || activeHistoryRecord?.desc || activeHistoryRecord?.notes || '';
-        if (desc) {
-            // HTML 태그(이미지 등) 포함 가능하므로 innerHTML로 렌더링
-            descEl.innerHTML = renderEntityTokensInRichHtml(desc);
-            descEl.style.display = '';
-        } else {
-            descEl.style.display = 'none';
-        }
+        renderMarkerDetailDescription(castle.desc || activeHistoryRecord?.desc || activeHistoryRecord?.notes || '');
 
         // ── 역사 기록 타임라인 ──
         const histSec = document.getElementById('odp-history-section');
@@ -18761,25 +18793,6 @@ const loadingMessages = [
           alert("경로 지점 2개 미만으로 저장됩니다. 지도에서 군대는 이동하지 않고 정적 위치에 표시됩니다.");
       }
       
-      // 🚩 [디버그] 서버로 전송되는 데이터 확인
-      // 성능 문제를 일으키는 대용량 inline data:image(base64) 를 제거하여
-      // IndexedDB 쓰기/네트워크 전송으로 인한 프리징을 방지합니다.
-      try {
-          if (data.desc && typeof data.desc === 'string' && data.desc.includes('data:image/')) {
-              console.warn('⚠️ 설명에 inline data:image가 포함되어 있어 이미지 태그를 제거합니다 (성능 보호)');
-              data.desc = stripImgTags(data.desc);
-          }
-          // 또한 설명 길이가 지나치게 길면 잘라냅니다 (방어용)
-          const MAX_DESC_LEN = 20000; // 약 20KB 텍스트
-          if (data.desc && data.desc.length > MAX_DESC_LEN) {
-              console.warn(`⚠️ 설명 길이가 ${data.desc.length}자여서 ${MAX_DESC_LEN}자로 잘라냅니다`);
-              data.desc = data.desc.slice(0, MAX_DESC_LEN) + '...';
-          }
-      } catch (e) {
-          console.error('설명 sanitization 중 오류:', e);
-      }
-
-      console.log('📤 서버 전송 데이터:', JSON.stringify(data, null, 2));
       const castleSubmitBtn = addCastleForm.querySelector('button[type="submit"]');
       addCastleForm.dataset.submitting = 'true';
       if (castleSubmitBtn) {
@@ -18788,6 +18801,7 @@ const loadingMessages = [
           castleSubmitBtn.textContent = '저장 중…';
       }
       try {
+          data.desc = await prepareMarkerDescriptionImages(data.desc);
           const response = await fetch(url, {
               method: method,
               headers: {
@@ -18872,6 +18886,7 @@ const loadingMessages = [
               window.markerContributorForm?.syncDetail(savedCastle);
               if (savedCastle && window._currentDetailCastleId &&
                   (window._currentDetailCastleId === savedCastle._id || window._currentDetailCastleId === savedCastle.name)) {
+                  renderMarkerDetailDescription(savedCastle.desc ?? data.desc);
                   const heroImg = document.getElementById('odp-hero-img');
                   if (heroImg) {
                       const newPhoto = savedCastle.is_military_flag
