@@ -1,0 +1,16 @@
+'use strict';
+const {ObjectId,BSON}=require('mongodb');
+const {createMapEditHistory}=require('../../lib/mapEditHistory');
+const clone=value=>BSON.EJSON.parse(BSON.EJSON.stringify(value));
+const id=n=>new ObjectId(n.toString(16).padStart(24,'0'));
+function match(row,query){return Object.entries(query).every(([key,value])=>{if(key==='$or')return value.some(item=>match(row,item));const actual=row[key];if(value&&typeof value==='object'&&!(value instanceof ObjectId)&&!(value instanceof Date)){if('$in'in value)return value.$in.some(item=>String(item)===String(actual));if('$exists'in value)return (actual!==undefined)===value.$exists;}return String(actual)===String(value);});}
+function fixture(){
+ const data={castle:[],drawings:[],naturalFeatures:[],territories:[],map_edit_revisions:[]},control={failHistory:false},collections={};let tail=Promise.resolve();
+ function collection(name){return collections[name]||=( {s:{db:{collection}},async createIndex(){return 'index';},find(query={},options={}){let rows=data[name].filter(row=>match(row,query));return {sort(spec){rows.sort((a,b)=>{for(const[key,direction]of Object.entries(spec)){if(String(a[key])!==String(b[key]))return (a[key]>b[key]?1:-1)*direction;}return 0;});return this;},skip(n){rows=rows.slice(n);return this;},limit(n){rows=rows.slice(0,n);return this;},async toArray(){return rows.map(row=>{const copy=clone(row),projection=options.projection;if(projection){if(Object.values(projection).includes(1))return Object.fromEntries(Object.keys(copy).filter(key=>key==='_id'||projection[key]===1).map(key=>[key,copy[key]]));for(const key of Object.keys(projection))if(projection[key]===0)delete copy[key];}return copy;});}};},async findOne(query,options){return (await this.find(query,options).toArray())[0]||null;},async updateOne(query,update){const row=data[name].find(row=>match(row,query));if(!row)return {matchedCount:0};Object.assign(row,clone(update.$set||{}));for(const key of Object.keys(update.$unset||{}))delete row[key];for(const[key,value]of Object.entries(update.$inc||{}))row[key]=(row[key]||0)+value;return {matchedCount:1,modifiedCount:1};},async bulkWrite(operations){let matchedCount=0;for(const op of operations)matchedCount+=(await this.updateOne(op.updateOne.filter,op.updateOne.update)).matchedCount;return {matchedCount};},async insertMany(rows){if(control.failHistory)throw Error('history unavailable');data[name].push(...clone(rows));return {insertedCount:rows.length};}} );}
+ for(const name of Object.keys(data))collection(name);
+ const client={startSession(){return {async withTransaction(work){let release;const ready=tail;tail=new Promise(resolve=>{release=resolve;});await ready;const saved=clone(data);try{return await work();}catch(error){for(const name of Object.keys(data))data[name]=saved[name];throw error;}finally{release();}},async endSession(){}};}};
+ const service=createMapEditHistory({collections,getMongoClient:()=>client,historyCollection:collection('map_edit_revisions')});
+ const add=(kind,n,extra={})=>{const doc={_id:id(n),name:kind+' '+n,...extra};data[{marker:'castle',drawing:'drawings',natural:'naturalFeatures',territory:'territories'}[kind]].push(doc);return clone(doc);};
+ return {service,collections,collection,client,data,control,add,id,clone};
+}
+module.exports={fixture,id,clone};

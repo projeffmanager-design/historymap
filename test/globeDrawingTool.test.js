@@ -10,7 +10,7 @@ function fixture(options={}) {
         addSource(id,s){sources.set(id,{data:s.data,setData(d){this.data=d;}});},addLayer(l){layers.set(l.id,l);},removeSource:id=>sources.delete(id),removeLayer:id=>layers.delete(id),
         on:(name,fn)=>events.set(name,fn),off:(name,fn)=>{if(events.get(name)===fn)events.delete(name);},
         doubleClickZoom:{isEnabled:()=>enabled,enable:()=>{enabled=true;},disable:()=>{enabled=false;}}};
-    const context=vm.createContext({window:{},document:{createElement:element,body:element(),addEventListener:(key,fn)=>keys.set(key,fn),removeEventListener:(key,fn)=>{if(keys.get(key)===fn)keys.delete(key);}}});
+    const context=vm.createContext({window:{localEditDrafts:options.draftManager},document:{createElement:element,body:element(),addEventListener:(key,fn)=>keys.set(key,fn),removeEventListener:(key,fn)=>{if(keys.get(key)===fn)keys.delete(key);}}});
     vm.runInContext(code,context);
     const tool=new context.window.GlobeDrawingTool({map,start:{lng:127,lat:38},isAllowed:()=>permission,onFinish:feature=>results.push(feature),...options});
     const click=(lng,lat,detail=1)=>events.get('click')?.({lngLat:{lng,lat},originalEvent:{detail},preventDefault(){}});
@@ -87,4 +87,13 @@ test('rectangle, circle and point generate usable geometry and recover from inva
 });
 test('self-crossing polygons are rejected without Turf and can still be edited or cancelled',()=>{
  const f=fixture();f.tool.setKind('Polygon');f.click(129,40);f.click(127,40);f.click(129,38);f.tool.finish(true);assert.equal(f.results.length,0);assert.match(f.tool.status.textContent,/교차/);assert.equal(f.tool.closed,false);f.tool.finish(false);
+});
+
+test('unfinished sketch recovery preserves points, shape and name and stays local until the drawing form is persisted',async()=>{
+ let config,closed=0,committed=0,changes=0;
+ const manager={begin(value){config=value;return {change(){changes++;},close(){closed++;},committed(){committed++;}};},flush:async()=>true};
+ const f=fixture({draftManager:manager});f.tool.fields.name.value='복구할 강';f.click(128,39);f.click(129,40);
+ const snapshot=JSON.parse(JSON.stringify(config.capture()));assert.equal(snapshot.metadata.name,'복구할 강');assert.equal(snapshot.points.length,3);assert.ok(changes>0);
+ config.restore({...snapshot,kind:'Polygon'});assert.equal(f.tool.kind,'Polygon');assert.equal(f.tool.fields.name.value,'복구할 강');f.tool.finish(false);assert.equal(closed,1);assert.equal(committed,0);
+ const second=fixture({draftManager:manager});second.click(128,39);second.tool.finish(true);await Promise.resolve();assert.equal(committed,1);
 });

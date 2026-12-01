@@ -64,6 +64,10 @@
                 this.map.on('click', this.click);
                 this.map.on('dblclick', this.doubleClick);
                 document.addEventListener('keydown', this.keydown);
+                this.draft=root.localEditDrafts?.begin({kind:'sketch',id:'new',title:'그리는 중인 강·도형',container:this.bar,
+                    capture:()=>({points:this.points,kind:this.kind,metadata:this.metadata()}),
+                    restore:data=>{if(!Array.isArray(data.points)||!['LineString','Polygon','Point','Rectangle','Circle'].includes(data.kind))throw new Error('복구할 그리기 정보가 올바르지 않습니다.');this.setKind(data.kind);this.points=data.points;Object.entries(data.metadata||{}).forEach(([key,value])=>{if(this.fields[key])this.fields[key].value=value;});this.refresh();}
+                });
                 if (options.start) this.add(options.start);
                 else this.refresh();
             } catch (error) { this.destroy(); throw error; }
@@ -150,6 +154,7 @@
             this.fields.color.oninput=()=>this.refresh();this.fields.line_width.oninput=()=>this.refresh();
         }
         refresh() {
+            this.draft?.change();
             if (this.closed) return;
             this.map.getSource(this.id)?.setData(this.preview());
             const hint=this.kind==='Rectangle'?'서로 마주 보는 두 모서리를 클릭':this.kind==='Circle'?'중심과 원 둘레를 클릭':this.kind==='Point'?'지도에서 위치를 클릭':'지도를 클릭해 점 추가';
@@ -176,10 +181,13 @@
                 } catch(error){this.status.textContent=error.message;return;}
                 this.destroy();
                 this.options.onFinish?.({ type:'Feature', properties:{}, geometry },this.metadata());
+                const draft=this.draft;
+                root.localEditDrafts?.flush('drawing')?.then(saved=>{if(saved)draft?.committed();});
             } else {this.destroy();this.options.onFinish?.(null);}
         }
         destroy() {
             if (this.closed) return;
+            this.draft?.close();
             this.closed=true;
             this.map.off('click',this.click);this.map.off('dblclick',this.doubleClick);
             document.removeEventListener('keydown',this.keydown);

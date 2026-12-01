@@ -1,0 +1,18 @@
+'use strict';
+const {ObjectId,BSON}=require('mongodb');
+const copy=x=>BSON.EJSON.parse(BSON.EJSON.stringify(x));
+const id=n=>new ObjectId(n.toString(16).padStart(24,'0'));
+const values=(row,path)=>path.split('.').reduce((items,key)=>items.flatMap(value=>Array.isArray(value)?value.flatMap(item=>item?.[key]):[value?.[key]]),[row]);
+function equal(a,b){return a instanceof ObjectId||b instanceof ObjectId?String(a)===String(b):JSON.stringify(a)===JSON.stringify(b);}
+function matches(row,query){return Object.entries(query).every(([key,test])=>{
+ if(key==='$and')return test.every(q=>matches(row,q));if(key==='$or')return test.some(q=>matches(row,q));
+ if(key==='$expr'){const raw=row.year;return raw===null||raw===undefined||String(raw).trim()===''||!Number.isFinite(Number(raw));}
+ const actual=values(row,key);
+ if(test instanceof RegExp)return actual.some(x=>typeof x==='string'&&test.test(x));
+ if(test&&typeof test==='object'&&!(test instanceof ObjectId)&&!(test instanceof Date))return Object.entries(test).every(([op,want])=>{if(op==='$in')return actual.some(v=>want.some(w=>equal(v,w)));if(op==='$nin')return actual.every(v=>!want.some(w=>equal(v,w)));if(op==='$ne')return actual.every(v=>!equal(v,want));if(op==='$exists')return actual.some(v=>v!==undefined)===want;if(op==='$gt')return actual.some(v=>String(v)>String(want));if(op==='$lt')return actual.some(v=>String(v)<String(want));if(op==='$regex')return actual.some(v=>new RegExp(want,test.$options||'').test(v));if(op==='$options')return true;return false;});
+ return actual.some(v=>equal(v,test)||(test===null&&v===undefined));
+});}
+function store(){const data={},collections={};function collection(name){if(!data[name])data[name]=[];return collections[name]||=( {collectionName:name,s:{db:{collection}},async createIndex(){return 'index';},find(query={},options={}){let rows=data[name].filter(row=>matches(row,query));return {sort(spec){rows.sort((a,b)=>{for(const[k,v]of Object.entries(spec))if(!equal(a[k],b[k]))return (a[k]>b[k]?1:-1)*v;return 0;});return this;},skip(n){rows=rows.slice(n);return this;},limit(n){rows=rows.slice(0,n);return this;},maxTimeMS(){return this;},async toArray(){return rows.map(row=>{const result=copy(row),projection=options.projection;if(projection){if(Object.values(projection).includes(1))return Object.fromEntries(Object.keys(result).filter(key=>key==='_id'||projection[key]===1).map(key=>[key,result[key]]));for(const[k,v]of Object.entries(projection))if(v===0)delete result[k];}return result;});}};},async findOne(q,options){return(await this.find(q,options).limit(1).toArray())[0]||null;},async insertOne(row){const record=copy(row);record._id??=new ObjectId();if(data[name].some(other=>equal(other._id,record._id)))throw Object.assign(new Error('duplicate'),{code:11000});data[name].push(record);return{insertedId:record._id};},async updateOne(query,patch){const row=data[name].find(row=>matches(row,query));if(!row)return{matchedCount:0};Object.assign(row,copy(patch.$set||{}));for(const[k,v]of Object.entries(patch.$inc||{}))row[k]=(row[k]||0)+v;for(const k of Object.keys(patch.$unset||{}))delete row[k];return{matchedCount:1};},async countDocuments(q){return data[name].filter(row=>matches(row,q)).length;} });}
+ const mapping={castle:'castle',countries:'countries',territories:'territories',sourceRecords:'source_records',history:'history',drawings:'drawings',naturalFeatures:'natural_features'};const main={};for(const[key,name]of Object.entries(mapping))main[key]=collection(name);
+ const add=(name,n,extra={})=>{const row={_id:id(n),...extra};collection(name);data[name].push(copy(row));return row;};return{data,collections:main,collection,add,id};}
+module.exports={store,id,matches};

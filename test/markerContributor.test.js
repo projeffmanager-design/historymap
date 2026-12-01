@@ -39,7 +39,7 @@ function apiFixture(){
  const collections={users,castle:{async findOne(){return structuredClone(record);},async updateOne(filter,update){calls.push({filter,update});Object.assign(record,update.$set);return {matchedCount:1,modifiedCount:1,acknowledged:true};}}};
  let handler;
  const verifyToken=()=>{};
- const context={app:{put(url,auth,fn){assert.equal(url,'/api/castle/:id');handler=fn;}},verifyToken,validateContributorUpdate,toObjectId:id=>id==='marker'?'marker':toObjectId(id),collections,
+ const context={expectedRevision:()=>undefined,setEditVersion(){},mapEditHistory:{async update(changes){await collections.castle.updateOne({_id:changes[0].id},changes[0].update);return {documents:[{document:await collections.castle.findOne()}]};}},app:{put(url,auth,fn){assert.equal(url,'/api/castle/:id');handler=fn;}},verifyToken,validateContributorUpdate,toObjectId:id=>id==='marker'?'marker':toObjectId(id),collections,
   hasSameCastleDuplicateIdentity:()=>true,findDuplicateCastleCandidate:async()=>null,syncCastleHistoricalRelations:async()=>{},
   patchCastleInStaticFile:(op,data)=>calls.push({patch:op,data}),logCRUD(){},logActivity:async()=>{},console:{log(){},warn(){},error(){}}};
  const start=server.indexOf("        app.put('/api/castle/:id',");const end=server.indexOf('        // 지도에서 선택한 여러 성에',start);assert.ok(start>=0&&end>start);

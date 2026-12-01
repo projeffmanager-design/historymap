@@ -192,6 +192,7 @@ test('existing save route persists large intentional exclusions and strips the t
         rebuildTerritoryTilesIncremental: async (_label, ids) => { rebuilds.push([...ids]); },
         console: { log() {}, error() {} }
     });
+    context.expectedRevision=()=>undefined;context.setEditVersion=()=>{};context.mapEditHistory={async update(changes){await context.collections.territories.updateOne({_id:changes[0].id},changes[0].update);return {documents:[{document:{...changes[0].update.$set}}]};}};
     vm.runInContext(source.slice(start, end), context);
     const step = { geometry: original, polygon: rectangle(1, 1, 8), operation: 'subtract' };
     const geometry = applyPolygonOperation(step.geometry, step.polygon, step.operation);

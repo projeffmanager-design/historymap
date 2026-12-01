@@ -13,7 +13,7 @@ class GlobePointEditor {
   this.refresh();this.focusPart();
  }
  coordinates(){return RiverGeometry.at(this.data,this.parts[this.index].path).map(p=>p.slice());}
- setCoordinates(points){const part=this.parts[this.index];if(part.closed)points[points.length-1]=points[0].slice();let target=this.data;part.path.slice(0,-1).forEach(k=>target=target[k]);target[part.path.at(-1)]=points;}
+ setCoordinates(points){const part=this.parts[this.index];if(part.closed)points[points.length-1]=points[0].slice();let target=this.data;part.path.slice(0,-1).forEach(k=>target=target[k]);target[part.path.at(-1)]=points;this.draftChanged=true;}
  preview(){return {type:'Feature',properties:{},geometry:{type:'LineString',coordinates:this.coordinates()}};}
  message(text){this.status.textContent=text;}
  makeToolbar(){
@@ -26,7 +26,7 @@ class GlobePointEditor {
   button('편집 완료',()=>this.finish(true));button('편집 취소',()=>this.finish(false));
   this.status=document.createElement('span');this.status.style.width='100%';bar.appendChild(this.status);document.body.appendChild(bar);this.bar=bar;
  }
- refresh(){if(this.closed)return;this.map.getSource(this.id)?.setData(this.preview());this.refreshHandles();}
+ refresh(){if(this.closed)return;if(this.draftChanged){this.draftChanged=false;this.options.onChange?.(this.value());}this.map.getSource(this.id)?.setData(this.preview());this.refreshHandles();}
  refreshHandles(){
   if(this.closed)return;this.markers.forEach(m=>m.remove());this.markers=[];
   const points=this.coordinates(),part=this.parts[this.index],count=points.length-(part.closed?1:0),canvas=this.map.getCanvas(),width=canvas.clientWidth,height=canvas.clientHeight;

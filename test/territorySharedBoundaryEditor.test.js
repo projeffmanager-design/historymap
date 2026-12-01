@@ -131,7 +131,8 @@ test('matching another side does not load or enforce persisted neighbor groups',
     const server = fs.readFileSync(require.resolve('../server.js'), 'utf8');
     const route = server.slice(server.indexOf("app.put('/api/territories/shared-boundary'"), server.indexOf("app.patch('/api/territories/:id/population'"));
     assert.doesNotMatch(route, /territory_shared_boundaries|sharedBoundaries/);
-    assert.match(route, /withTransaction/);
+    assert.match(route, /mapEditHistory\.update/);
+    assert.match(fs.readFileSync(require.resolve('../lib/mapEditHistory.js'),'utf8'), /withTransaction/);
 });
 
 test('selected B polygons are outlined until the range is finished or cancelled', async () => {

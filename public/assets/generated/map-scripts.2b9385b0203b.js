@@ -2625,6 +2625,154 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
         return role === 'superuser' || role === 'admin' || role === '사관' || role === '정사관' || role === '수사관';
     }
 
+    window.MapDiagnosticsPanel?.configure({getToken:()=>token});
+    document.getElementById('menu-map-diagnostics')?.addEventListener('click',()=>window.MapDiagnosticsPanel?.open());
+
+    window.MapEditHistory?.configure({getUser:()=>currentUser,getToken:()=>token,getMap:()=>window.mlMap3d,
+        async onRestored(result){
+            window._finishGlobePointEdit?.(true);
+            for(const item of result.documents){
+                const doc=item.document;
+                if(item.kind==='marker'){
+                    const reopen=String(editingCastleKey)===item.id&&document.getElementById('castleForm').classList.contains('active');
+                    if(reopen)await window.localEditDrafts?.close('marker');
+                    const index=castles.findIndex(row=>String(row._id)===item.id);if(index<0)castles.push(doc);
+                    await window.updateCastleInMemory?.(item.id,doc);
+                    if(reopen)window.openCastleForm(item.id);
+                    if(String(window._currentDetailCastleId)===item.id)openDetailPanel(doc,null,getCountryInfoById(doc.country_id));
+                }
+                if(item.kind==='drawing'){
+                    const reopen=document.getElementById('drawingMongoId').value===item.id&&document.getElementById('drawingForm').style.display==='block';
+                    if(reopen)await window.localEditDrafts?.close('drawing');
+                    if(!drawings.some(row=>String(row._id)===item.id))drawings.push(doc);else await window.updateDrawingInMemory?.(item.id,doc);
+                    if(reopen)openDrawingForm(doc.geojson,doc);
+                }
+                if(item.kind==='natural'){
+                    const reopen=document.getElementById('nfMongoId').value===item.id&&document.getElementById('naturalFeatureForm').style.display==='block';
+                    if(reopen)await window.localEditDrafts?.close('natural');
+                    const index=naturalFeatures.findIndex(row=>String(row._id?.$oid||row._id)===item.id);if(index<0)naturalFeatures.push(doc);else naturalFeatures[index]=doc;
+                    if(reopen)openNaturalFeatureForm(doc);
+                }
+            }
+            const territories=result.documents.filter(item=>item.kind==='territory');
+            if(territories.length)await window._applyHistoryTerritoryRestore?.(territories);
+            const {year,month}=getCurrentYearMonth();updateMap(year,month,false,true);window._force3dMarkerRefresh?.();window._force3dTerritoryRefresh?.();
+            if(typeof showToast==='function')showToast('🕘 이전 버전 복원 완료','success');
+        }
+    });
+
+    // 서버 저장 전 작업은 현재 계정·현재 사이트의 브라우저 저장소에만 보관한다.
+    const localEditDrafts = window.EditDrafts?.browser({ getOwner: () => canEditObjects() && !currentUser?.isGuest
+        ? String(currentUser.userId || currentUser._id || currentUser.username || '') : '' });
+    window.localEditDrafts = localEditDrafts;
+    function captureEditDraftFields(form) {
+        const fields = {}, editors = {};
+        form.querySelectorAll('input[id],textarea[id],select[id]').forEach(field => {
+            if (['file','password','submit','button'].includes(field.type) || ['castleDesc','naturalDescProxy'].includes(field.id)) return;
+            fields[field.id] = field.type === 'checkbox' ? field.checked : field.value;
+        });
+        form.querySelectorAll('[contenteditable="true"][id]').forEach(editor => { editors[editor.id] = editor.innerHTML; });
+        return { fields, editors };
+    }
+    function restoreEditDraftFields(form, data) {
+        Object.entries(data.fields || {}).forEach(([id,value]) => {
+            const field = document.getElementById(id);
+            if (!field || !form.contains(field) || field.type === 'file') return;
+            if (field.type === 'checkbox') field.checked = !!value; else field.value = value;
+        });
+        Object.entries(data.editors || {}).forEach(([id,html]) => {
+            const editor = document.getElementById(id);
+            if (editor && form.contains(editor)) editor.innerHTML = sanitizeHeroDescriptionHtml(html);
+        });
+    }
+    function captureMarkerDraft() {
+        const data = captureEditDraftFields(addCastleForm);
+        data.type = markerTypeSelector.querySelector('button.active')?.dataset.type || 'normal';
+        if(data.type==='natural')delete data.editors.castleDescEditor;else delete data.editors.naturalDescEditorProxy;
+        data.history = [...document.querySelectorAll('#castleHistoryList .history-record-row')].map(row => {
+            const value = selector => row.querySelector(selector)?.value ?? '';
+            return { _id:row.dataset.historyId || undefined, name:value('input.history-name'), country_id:value('input.history-country-id'),
+                start_year:value('input.history-start-year'),start_month:value('input.history-start-month'),end_year:value('input.history-end-year'),end_month:value('input.history-end-month'),
+                place_type:value('select.history-place-type'), notes:value('textarea.history-notes'), linked_records:row._linkedRecords || [] };
+        });
+        data.path = collectPathData();
+        return data;
+    }
+    function restoreMarkerDraft(data) {
+        if (!['normal','natural','military','label','battle'].includes(data.type)) throw new Error('복구할 마커 유형을 확인할 수 없습니다.');
+        setActiveMarkerType(data.type);
+        document.getElementById('castleHistoryList').replaceChildren();
+        (data.history || []).forEach(record => addCastleHistoryRow(record));
+        document.getElementById('pathDataList').replaceChildren();
+        (data.path || []).forEach(point => addPathPoint(point));
+        restoreEditDraftFields(addCastleForm, data);syncDescFromEditor();
+        if(data.type==='natural'&&document.getElementById('naturalDescEditorProxy'))syncNaturalDesc(document.getElementById('naturalDescEditorProxy'));
+        _refreshEthnicHistoryLink();
+        if(editMarker && Number.isFinite(Number(data.fields?.castleLat)) && Number.isFinite(Number(data.fields?.castleLng)))
+            editMarker.setLatLng([Number(data.fields.castleLat),Number(data.fields.castleLng)]);
+    }
+    function beginMarkerDraft(castle) {
+        const original=castle||(castles||[]).find(row=>String(row._id)===String(editingCastleKey));
+        if(original)window.MapEditHistory?.attach('marker',original,addCastleForm);
+        return window.localEditDrafts?.begin({kind:'marker',id:editingCastleKey || 'new',title:'마커 · '+(castle?.name || document.getElementById('castleName').value || '새 마커'),
+            baseVersion:castle?.updatedAt || null,container:addCastleForm,capture:captureMarkerDraft,restore:restoreMarkerDraft});
+    }
+    function beginDrawingDraft(data) {
+        const form = document.getElementById('editDrawingForm');
+        if(data)window.MapEditHistory?.attach('drawing',data,form);
+        return window.localEditDrafts?.begin({kind:'drawing',id:document.getElementById('drawingMongoId').value || 'new',title:'강·도형 · '+(data?.name || document.getElementById('drawingName').value || '새 도형'),
+            baseVersion:data?.updatedAt || null,initialDirty:!document.getElementById('drawingMongoId').value,container:form,capture:()=>captureEditDraftFields(form),restore:draft=>{
+                if(!draft.fields?.drawingGeoJson)throw new Error('복구할 도형 좌표가 없습니다.');JSON.parse(draft.fields.drawingGeoJson);
+                restoreEditDraftFields(form,draft);document.getElementById('drawingColorHex').textContent=document.getElementById('drawingColor').value;
+                document.getElementById('vertexEditBtn').style.display=RiverGeometry.paths(JSON.parse(draft.fields.drawingGeoJson)).length?'block':'none';
+            }});
+    }
+    function beginNaturalDraft(data) {
+        const form = document.getElementById('editNaturalFeatureForm');
+        if(data)window.MapEditHistory?.attach('natural',data,form);
+        return window.localEditDrafts?.begin({kind:'natural',id:document.getElementById('nfMongoId').value,title:'강·자연 · '+(data?.name || document.getElementById('nfName').value),
+            baseVersion:data?.updatedAt || null,container:form,capture:()=>captureEditDraftFields(form),restore:draft=>{JSON.parse(draft.fields.nfGeometry);restoreEditDraftFields(form,draft);}});
+    }
+    async function fetchDraftOriginal(path) {
+        const response=await fetch(`${API_BASE_URL}/${path}`,{headers:{'Authorization':`Bearer ${token}`},cache:'no-store'});
+        if(!response.ok)throw new Error('서버 원본을 불러오지 못했습니다. 임시본은 보관되어 있습니다.');return response.json();
+    }
+    window.localEditDrafts?.register('marker',async record=>{
+        if(!canEditObjects())throw new Error('편집 권한이 필요합니다.');
+        if(record.id!=='new'){
+            const castle=await fetchDraftOriginal('castle/'+encodeURIComponent(record.id));
+            const index=castles.findIndex(item=>String(item._id)===record.id);if(index<0)castles.push(castle);else castles[index]=castle;
+            window.openCastleForm(record.id);
+        }else{
+            localEditDrafts.close('marker');editingCastleKey=null;cloningCastleOriginalName=null;closeAllFormsExcept('castleForm');
+            addCastleForm.reset();loadDescToEditor('');document.getElementById('castleHistoryList').replaceChildren();document.getElementById('pathDataList').replaceChildren();
+            setActiveMarkerType('normal');openForm('castleForm');document.getElementById('deleteCastle').style.display='none';document.getElementById('cloneCastle').style.display='none';
+            document.getElementById('registerAsContributionBtn').style.display='none';beginMarkerDraft();
+        }
+    });
+    window.localEditDrafts?.register('drawing',async record=>{
+        if(!canEditObjects())throw new Error('편집 권한이 필요합니다.');
+        const source=record.id==='new'?[]:await fetchDraftOriginal('drawings');
+        const data=source.find(item=>String(item._id)===record.id);
+        if(record.id!=='new'&&!data)throw new Error('강·도형 목록에서 원본을 먼저 불러와 주세요. 임시본은 보관되어 있습니다.');
+        const geometry=JSON.parse(record.data.fields.drawingGeoJson);openDrawingForm(data?.geojson || geometry,data);
+    });
+    window.localEditDrafts?.register('natural',async record=>{
+        if(!canEditObjects())throw new Error('편집 권한이 필요합니다.');
+        const source=await fetchDraftOriginal('natural-features');
+        const data=source.find(item=>String(item._id?.$oid || item._id)===record.id);
+        if(!data)throw new Error('강·자연 목록에서 원본을 먼저 불러와 주세요. 임시본은 보관되어 있습니다.');openNaturalFeatureForm(data);
+    });
+    window.localEditDrafts?.register('sketch',async()=>{if(!canEditObjects())throw new Error('편집 권한이 필요합니다.');window._openGlobeDrawingTool();if(!window._globeDrawingActive)throw new Error('기본 지도가 준비된 뒤, 진행 중인 편집을 닫고 다시 복구해 주세요.');});
+    if(localEditDrafts){
+        [['castleForm','marker',beginMarkerDraft],['drawingForm','drawing',beginDrawingDraft],['naturalFeatureForm','natural',beginNaturalDraft]].forEach(([id,kind,begin])=>{
+            const panel=document.getElementById(id);if(!panel)return;
+            new MutationObserver(()=>{const open=id==='castleForm'?panel.classList.contains('active')&&panel.style.display!=='none':panel.style.display==='block';
+                if(open&&!localEditDrafts.get(kind))begin();else if(!open)localEditDrafts.close(kind);
+            }).observe(panel,{attributes:true,attributeFilter:['class','style']});
+        });
+    }
+
     // ── 설명 에디터 헬퍼 함수들 ──────────────────────────────
 
     // desc에서 <img> 태그 제거 (팝업 전용 — 상세보기에서는 이미지 표시)
@@ -3671,6 +3819,7 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
     const HAMBURGER_PANEL_IDS = ['castleForm', 'historyForm', 'countryForm', 'kingForm', 'eventForm', 'editCitySelectionForm', 'contributionForm'];
 
     function closeEditPanel(formId) {
+        if(formId === 'castleForm') window.localEditDrafts?.close('marker');
         const panel = document.getElementById(formId);
         if (panel) { panel.classList.remove('active'); panel.style.display = 'none'; }
         // 🚩 eventForm 닫힐 때 지도 위 핀 마커 제거
@@ -17108,6 +17257,7 @@ const loadingMessages = [
       addCastleButton.onclick = () => {
       map.closePopup();
       // 🚩 [추가] 성 추가 폼을 여는 로직
+      window.localEditDrafts?.close('marker');
       editingCastleKey = null;
       cloningCastleOriginalName = null;
       closeAllFormsExcept('castleForm');
@@ -17210,11 +17360,13 @@ const loadingMessages = [
         const position = marker.getLatLng();
         document.getElementById('castleLat').value = position.lat.toFixed(6);
         document.getElementById('castleLng').value = position.lng.toFixed(6);
+            window.localEditDrafts?.change('marker');
       });
       editMarker.bindPopup('마커를 드래그하여 위치 조정').openPopup();
       
       // 마커 타입 선택기 '일반'으로 초기화 (모든 섹션 가시성 한꺼번에 정리)
       setActiveMarkerType('normal');
+      beginMarkerDraft();
       };
 
       // � [추가] 광고 마커 생성 버튼 (편집 모드 + admin/superuser 전용)
@@ -17462,6 +17614,7 @@ const loadingMessages = [
         if (!castle) return alert("성 정보를 찾을 수 없습니다.");
         const countryInfo = getCountryInfoById(castle.country_id); 
 
+        window.localEditDrafts?.close('marker');
         editingCastleKey = id;
         cloningCastleOriginalName = null;
         closeAllFormsExcept('castleForm');
@@ -17685,6 +17838,7 @@ const loadingMessages = [
             const position = marker.getLatLng();
             document.getElementById('castleLat').value = position.lat.toFixed(6);
             document.getElementById('castleLng').value = position.lng.toFixed(6);
+            window.localEditDrafts?.change('marker');
         });
         // 🚩 [수정] editMarker가 유효할 때만 팝업을 열도록 수정
         if (editMarker) {
@@ -17692,6 +17846,7 @@ const loadingMessages = [
         }
 
         map.setView([castle.lat, castle.lng], map.getZoom());
+        beginMarkerDraft(castle);
     };
     
     // 민족 거주 마커는 국가 소속이 아닌, 국가 연혁으로 향하는 탐색 링크만 갖는다.
@@ -18815,6 +18970,7 @@ const loadingMessages = [
           alert("경로 지점 2개 미만으로 저장됩니다. 지도에서 군대는 이동하지 않고 정적 위치에 표시됩니다.");
       }
       
+      const markerDraftCheckpoint=window.localEditDrafts?.checkpoint('marker');
       const castleSubmitButtons = Array.from(document.querySelectorAll('button[type="submit"][form="addCastleForm"], #addCastleForm button[type="submit"]'));
       addCastleForm.dataset.submitting = 'true';
       castleSubmitButtons.forEach(castleSubmitBtn => {
@@ -18848,6 +19004,9 @@ const loadingMessages = [
               }
           }
           if (!response.ok) {
+              if (responseData?.code === 'EDIT_CONFLICT' || responseData?.code === 'EDIT_VERSION_REQUIRED') {
+                  throw new Error(responseData.message);
+              }
               // 🚩 [중복 방지] 409: 같은 이름+좌표의 castle이 이미 존재
               if (response.status === 409) {
                   alert(`⚠️ 중복 오류: ${responseData?.message || '같은 위치에 마커가 존재합니다.'}\n\n기존 마커를 클릭해서 편집 모드로 수정해주세요.`);
@@ -18884,6 +19043,7 @@ const loadingMessages = [
               }
           }
 
+          await window.localEditDrafts?.committed('marker',markerDraftCheckpoint);
           closeEditPanel('castleForm');
           if (editMarker && map.hasLayer(editMarker) && editMarker.getPopup()) {
               editMarker.closePopup();
@@ -22572,6 +22732,7 @@ kingSelect.addEventListener('change', () => {
             return alert("이름과 시작 연도는 필수입니다.");
         }
 
+        const draftCheckpoint=window.localEditDrafts?.checkpoint('drawing');
         try {
             const response = await fetch(url, { 
                 method, 
@@ -22581,7 +22742,8 @@ kingSelect.addEventListener('change', () => {
             // 🚩 [추가] 토큰 만료 체크
             if (handleApiError(response, '도형 저장')) return;
             
-            if (!response.ok) throw new Error('그리기 정보 저장 실패');
+            if (!response.ok) {const error=await response.json().catch(()=>({}));throw new Error(error.message||'그리기 정보 저장 실패');}
+            await window.localEditDrafts?.committed('drawing',draftCheckpoint);
             
             document.getElementById('drawingForm').style.display = 'none';
             
@@ -22739,9 +22901,10 @@ kingSelect.addEventListener('change', () => {
                     await new Promise(resolve => setTimeout(resolve, 100));
                 }
                 fieldId = field; original = input.value;
-                editor = new window.GlobePointEditor({map:window.mlMap3d, geometry:JSON.parse(original), onFinish(value) {
+                editor = new window.GlobePointEditor({map:window.mlMap3d, geometry:JSON.parse(original), onChange(value){document.getElementById(fieldId).value=JSON.stringify(value);window.localEditDrafts?.change(fieldId==='drawingGeoJson'?'drawing':'natural');}, onFinish(value) {
                     if (value) document.getElementById(fieldId).value = JSON.stringify(value);
                     else document.getElementById(fieldId).value = original;
+                    window.localEditDrafts?.change(fieldId==='drawingGeoJson'?'drawing':'natural');
                     editor = null; window._vertexEditMode = false;
                     document.getElementById('vertexEditHint').style.display = 'none';
                     document.getElementById('vertexEditBtn').textContent = '📍 포인트 편집';
@@ -22816,6 +22979,7 @@ kingSelect.addEventListener('change', () => {
             const record = await response.json();
             if (!response.ok) throw new Error(record.message || '강 원본을 불러오지 못했습니다.');
             if (record.type !== 'river') throw new Error('강을 선택하세요.');
+            window.MapEditHistory?.track(source==='drawing'?'drawing':'natural',record,true);
             return {source, id:String(id), record, geometry:source === 'drawing' ? record.geojson : record.geometry};
         },
         async save(river, geometry, links) {
@@ -22825,6 +22989,7 @@ kingSelect.addEventListener('change', () => {
                 method:'PUT', headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`}, body:JSON.stringify(data)
             });
             if (!response.ok) { const json = await response.json(); throw new Error(json.message || '강 저장 실패'); }
+            const savedRevision=response.headers?.get?.('X-Edit-Revision');if(savedRevision!==undefined&&savedRevision!==null)data._editRevision=Number(savedRevision);
             const idOf = item => String(item._id?.$oid || item._id || '');
             if (river.source === 'drawing') {
                 drawings = drawings.map(item => idOf(item) === river.id ? {...item,...data} : item);
@@ -22956,6 +23121,7 @@ kingSelect.addEventListener('change', () => {
 
     // --- 11. 그리기 폼 관리 --- (🚩 [신규 추가])
     function openDrawingForm(geojson, drawingData = null) {
+        window.localEditDrafts?.close('drawing');
         window._finishGlobePointEdit?.(true);
         closeAllFormsExcept('drawingForm');
         const form = document.getElementById('drawingForm');
@@ -23023,10 +23189,12 @@ kingSelect.addEventListener('change', () => {
             document.getElementById('vertexEditHint').style.display = 'none';
             document.getElementById('saveDrawingBtn').textContent = '저장';
         }
+        beginDrawingDraft(drawingData);
     };
     // --- 🌊 naturalFeatures 편집 폼 함수 ---
 
     function openNaturalFeatureForm(featureData) {
+        window.localEditDrafts?.close('natural');
         window._finishGlobePointEdit?.(true);
         closeAllFormsExcept('naturalFeatureForm');
         const form = document.getElementById('naturalFeatureForm');
@@ -23049,6 +23217,7 @@ kingSelect.addEventListener('change', () => {
         document.getElementById('nfStartYear').value = featureData.start_year ?? -5000;
         document.getElementById('nfEndYear').value = featureData.end_year ?? '';
         document.getElementById('deleteNaturalFeatureBtn').style.display = 'inline-block';
+        beginNaturalDraft(featureData);
     }
 
     // naturalFeatureForm 드래그
@@ -23095,13 +23264,16 @@ kingSelect.addEventListener('change', () => {
             end_year: document.getElementById('nfEndYear').value ? parseInt(document.getElementById('nfEndYear').value) : null,
         };
         if (!data.name || isNaN(data.start_year)) return alert('이름과 시작 연도는 필수입니다.');
+        const draftCheckpoint=window.localEditDrafts?.checkpoint('natural');
         try {
             const res = await fetch(`${API_BASE_URL}/natural-features/${id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
                 body: JSON.stringify(data)
             });
-            if (!res.ok) throw new Error('저장 실패');
+            if (!res.ok) {const error=await res.json().catch(()=>({}));throw new Error(error.message||'저장 실패');}
+            const savedRevision=res.headers?.get?.('X-Edit-Revision');if(savedRevision!==undefined&&savedRevision!==null)data._editRevision=Number(savedRevision);
+            await window.localEditDrafts?.committed('natural',draftCheckpoint);
             document.getElementById('naturalFeatureForm').style.display = 'none';
             // naturalFeatures 캐시 무효화 후 재렌더링
             naturalFeatures = naturalFeatures.map(f => {
@@ -30625,7 +30797,7 @@ kingSelect.addEventListener('change', () => {
             function get3dCastleMarkerKey(c, activeRec, ci) {
                 // 이름과 국가가 같아도 유형이 바뀌면 인장을 다시 만든다.
                 const placeType = activeRec?.place_type || c.place_type || 'normal';
-                return `mk_${c._id||c.name+'@'+c.lat+'_'+c.lng}_${activeRec?.name||c.name||''}_${ci?.color||''}_${ci?.name||''}_${placeType}`;
+                return `mk_${c._id||c.name+'@'+c.lat+'_'+c.lng}_${activeRec?.name||c.name||''}_${ci?.color||''}_${ci?.name||''}_${placeType}_${c._editRevision||0}_${c.lat}_${c.lng}`;
             }
 
             function _refreshLayersInner(rebuildTerritory = true, rebuildMarkers = true) {
@@ -30908,7 +31080,7 @@ kingSelect.addEventListener('change', () => {
                     battle:  { size: 20, hanja: '戰' },
                     chon:    { size: 15, hanja: '村' },
                 };
-                const nameStyle3d = `color:#f3ead7;font-family:'Nanum Myeongjo',serif;font-weight:700;font-size:11px;white-space:nowrap;text-shadow:0 1px 1px #000,0 0 2px #000;`;
+                const nameStyle3d = `color:#f3ead7;font-family:'Nanum Myeongjo',serif;font-weight:700;font-size:13px;white-space:nowrap;text-shadow:-0.75px 0 0 #000,0.75px 0 0 #000,0 -0.75px 0 #000,0 0.75px 0 #000;`;
                 const hanjaStyle3d = `font-weight:700;font-size:11px;line-height:1;white-space:nowrap;text-shadow:-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000;`;
 
                 // ── 뷰포트 안 우선, 밖 나중으로 정렬해서 chunked rAF 렌더 ──
@@ -31805,7 +31977,7 @@ kingSelect.addEventListener('change', () => {
                             if (sparseCastle) {
                                 const p = _m.project(mk.getLngLat());
                                 const overlaps = occupiedCastlePoints.some(other =>
-                                    Math.abs(other.x - p.x) < 76 && Math.abs(other.y - p.y) < 44);
+                                    Math.abs(other.x - p.x) < 88 && Math.abs(other.y - p.y) < 48);
                                 el.style.display = overlaps ? 'none' : '';
                                 txtEl.style.display = '';
                                 if (!overlaps) occupiedCastlePoints.push(p);

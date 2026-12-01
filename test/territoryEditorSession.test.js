@@ -8,7 +8,7 @@ const source = fs.readFileSync(require.resolve('../public/assets/generated/map-s
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const polygon = () => ({ type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]] });
 
-function fixture(is3d = true) {
+function fixture(is3d = true, draftManager = null) {
     const elements = new Map();
     function element() {
         const classes = new Set(), handlers = new Map();
@@ -54,7 +54,7 @@ function fixture(is3d = true) {
             createElement: element, addEventListener() {},
             querySelectorAll: () => [...elements].filter(([id]) => id.startsWith('territory-geom-')).map(([, el]) => el)
         },
-        window: { _is3dMode: is3d, mlMap3d: map, territories: [...records.values()], territoryEditLayerGroup: { clearLayers() {} } },
+        window: { localEditDrafts:draftManager, _is3dMode: is3d, mlMap3d: map, territories: [...records.values()], territoryEditLayerGroup: { clearLayers() {} } },
         map,
         L: {
             PM: {}, DomEvent: { disableClickPropagation() {}, disableScrollPropagation() {} },
@@ -411,4 +411,18 @@ test('ending an edit releases full boundary snapshots and reopening fetches fres
     assert.equal(f.requests.filter(req=>req.url==='/api/territories/A').length,2);
     const geometry=f.sources.get('territory-3d-edit').data.features[0].geometry;
     assert.deepEqual(Array.from(geometry.coordinates[0][0]),[0,0]);
+});
+
+
+test('territory draft captures edited coordinates and restores them without a server write',async()=>{
+ const configs=[],events=[];const manager={register(){},begin(config){configs.push(config);return {change(){events.push('change');},close(){events.push('close');},async committed(){events.push('committed');}};}};
+ const f=fixture(true,manager);await f.open();await f.choose('A');assert.equal(configs.length,1);assert.equal(configs[0].kind,'territory');f.move();
+ const snapshot=JSON.parse(JSON.stringify(configs[0].capture()));assert.deepEqual(snapshot.state.editedGeometry.coordinates[0][0],[.1,.1]);
+ snapshot.state.editedGeometry.coordinates[0][0]=[.2,.2];snapshot.state.editedGeometry.coordinates[0][4]=[.2,.2];configs[0].restore(snapshot);
+ assert.deepEqual(Array.from(f.sources.get('territory-3d-edit').data.features[0].geometry.coordinates[0][0]),[.2,.2]);
+ assert.equal(f.requests.some(req=>req.method==='PUT'),false);await f.get('save-btn').click();assert.ok(events.includes('committed'));
+});
+test('failed territory save retains its recovery draft',async()=>{
+ let committed=false;const manager={register(){},begin(){return {change(){},close(){},committed(){committed=true;}};}};
+ const f=fixture(true,manager);await f.open();await f.choose('A');f.move();f.control.fetch=async()=>({ok:false,json:async()=>({message:'save failed'})});await f.get('save-btn').click();assert.equal(committed,false);assert.equal(f.get('edit-bar').classList.contains('open'),true);
 });

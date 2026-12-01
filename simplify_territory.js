@@ -2,12 +2,11 @@
 // Usage: node simplify_territory.js <territory_id> [target_vertices]
 
 const { MongoClient, ObjectId } = require('mongodb');
-require('dotenv').config({ path: './env' });
 
 const TERRITORY_ID = process.argv[2];
 const TARGET = parseInt(process.argv[3] || '400');
 
-if (!TERRITORY_ID) {
+if (require.main === module && !TERRITORY_ID) {
   console.error('Usage: node simplify_territory.js <territory_id> [target_vertices]');
   process.exit(1);
 }
@@ -95,21 +94,8 @@ function computeBBox(geom) {
   return { minLat, maxLat, minLng, maxLng };
 }
 
-async function main() {
-  const uri = process.env.MONGO_URI;
-  const client = new MongoClient(uri);
-  await client.connect();
-  const db = client.db('realhistory');
-  const col = db.collection('territories');
-
-  const doc = await col.findOne({ _id: new ObjectId(TERRITORY_ID) });
-  if (!doc) { console.error('문서를 찾을 수 없습니다:', TERRITORY_ID); process.exit(1); }
-  console.log(`대상: ${doc.name_ko || doc.name} (${doc._id})`);
-
-  const original = doc.geometry;
-  const before = countVertices(original);
-  console.log(`원본 꼭지점: ${before}개`);
-
+function calculateSimplification(original,target=400,log=()=>{}) {
+  const before=countVertices(original);
   // 1단계: 작은 섬 제거 (전체 면적의 0.1% 미만)
   let working = original;
   if (original.type === 'MultiPolygon') {
@@ -119,7 +105,7 @@ async function main() {
     working = filterSmallPolygons(original, minArea);
     const afterFilter = countVertices(working);
     const polyCount = working.type === 'MultiPolygon' ? working.coordinates.length : 1;
-    console.log(`작은 섬 제거 후: ${afterFilter}개 꼭지점 (폴리곤 ${polyCount}개)`);
+    log(`작은 섬 제거 후: ${afterFilter}개 꼭지점 (폴리곤 ${polyCount}개)`);
   }
 
   // 2단계: Douglas-Peucker 단순화
@@ -130,24 +116,39 @@ async function main() {
   for (let i = 0; i < 20; i++) {
     const s = simplifyGeometry(working, tol);
     const cnt = countVertices(s);
-    console.log(`  tol=${tol.toFixed(6)} → ${cnt}개`);
+    log(`  tol=${tol.toFixed(6)} → ${cnt}개`);
     // 목표 이하면 바로 선택
-    if (cnt <= TARGET) { result = s; bestResult = s; bestCount = cnt; break; }
+    if (cnt <= target) { result = s; bestResult = s; bestCount = cnt; break; }
     // 목표 초과지만 지금까지 본 것 중 가장 적은 꼭지점이면 기억
     if (cnt < bestCount) { bestResult = s; bestCount = cnt; }
     result = s;
     tol *= 1.6;
   }
   // 목표를 달성 못했으면 가장 적었던 결과 사용
-  if (countVertices(result) > TARGET) {
+  if (countVertices(result) > target) {
     result = bestResult;
-    console.log(`⚠️  목표(${TARGET}) 달성 불가 → 최소 꼭지점 결과(${bestCount}개) 사용`);
+    log(`⚠️  목표(${target}) 달성 불가 → 최소 꼭지점 결과(${bestCount}개) 사용`);
   }
 
   const after = countVertices(result);
-  console.log(`\n단순화 완료: ${before} → ${after}개`);
+  log(`\n단순화 완료: ${before} → ${after}개`);
 
-  const bbox = computeBBox(result);
+  return {geometry:result,bbox:computeBBox(result),beforeVertices:before,afterVertices:countVertices(result)};
+}
+
+async function main() {
+  require('dotenv').config({ path: './env' });
+  const uri = process.env.MONGO_URI;
+  const client = new MongoClient(uri);
+  await client.connect();
+  const db = client.db('realhistory');
+  const col = db.collection('territories');
+
+  const doc = await col.findOne({ _id: new ObjectId(TERRITORY_ID) });
+  if (!doc) { console.error('문서를 찾을 수 없습니다:', TERRITORY_ID); process.exit(1); }
+  console.log(`대상: ${doc.name_ko || doc.name} (${doc._id})`);
+
+  const { geometry: result, bbox } = calculateSimplification(doc.geometry, TARGET, console.log);
   await col.updateOne(
     { _id: new ObjectId(TERRITORY_ID) },
     { $set: { geometry: result, bbox } }
@@ -156,4 +157,5 @@ async function main() {
   await client.close();
 }
 
-main().catch(e => { console.error(e); process.exit(1); });
+module.exports={calculateSimplification};
+if(require.main===module)main().catch(e => { console.error(e); process.exit(1); });

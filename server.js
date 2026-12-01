@@ -6,6 +6,9 @@ const { createEditableObjectHandlers } = require('./lib/editableObjects');
 const { validateContributorUpdate, createContributorMemberSearch } = require('./lib/markerContributor');
 const { searchHistoryRecords, listHistorySources } = require('./lib/historySearch');
 const { ObjectId } = require('mongodb');
+const {createMapEditHistory,expectedRevision,revision:editRevision}=require('./lib/mapEditHistory');
+const {createMapDiagnosticsRouter}=require('./lib/mapDiagnosticsRoutes');
+const setEditVersion=(res,doc)=>res.set?.('X-Edit-Revision',String(editRevision(doc)));
 // 💡 [추가] 인증 관련 라이브러리
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
@@ -2536,7 +2539,7 @@ async function setupRoutesAndCollections() {
         // 🚩 [수정] 일반 사용자도 성을 추가할 수 있도록 verifyAdmin을 verifyToken으로 변경
         app.post('/api/castle', verifyToken, async (req, res) => {
             try {
-                const newCastle = req.body;
+                const newCastle = req.body;newCastle._editRevision=0;delete newCastle._expectedRevision;
                 if (newCastle._id) delete newCastle._id; 
                 
                 // 🚨 [필수 수정]: 클라이언트가 countryId를 보내도록 가정
@@ -2729,10 +2732,8 @@ async function setupRoutesAndCollections() {
                 
                 // mark update time for incremental updates
                 updatedCastle.updatedAt = new Date();
-                const result = await collections.castle.updateOne(
-                    { _id: _id },
-                    { $set: updatedCastle }
-                );
+                const saved = await mapEditHistory.update([{kind:'marker',id,expected:expectedRevision(req),update:{$set:updatedCastle}}],req.user);
+                const result = {matchedCount:1,modifiedCount:1,acknowledged:true};
 
                 if (result.matchedCount === 0) {
                     return res.status(404).json({ message: "성을 찾을 수 없습니다." });
@@ -2746,7 +2747,8 @@ async function setupRoutesAndCollections() {
                 });
 
                 // 🚩 [수정] 업데이트된 전체 객체를 다시 조회해서 반환
-                const updatedDocument = await collections.castle.findOne({ _id: _id });
+                const updatedDocument = saved.documents[0].document;
+                setEditVersion(res,updatedDocument);
                 await syncCastleHistoricalRelations(updatedDocument);
 
                 // ✏️ [v3.8] castles.json 즉시 패치 — DB와 파일 동기화
@@ -2770,7 +2772,7 @@ async function setupRoutesAndCollections() {
                 });
             } catch (error) {
                 logCRUD('ERROR', 'Castle', 'PUT', error.message);
-                res.status(500).json({ message: "Castle 정보 업데이트 실패", error: error.message });
+                res.status(error.status||500).json({ message:error.status?error.message:"Castle 정보 업데이트 실패", code:error.code, error:error.message });
             }
         });
 
@@ -2854,11 +2856,10 @@ async function setupRoutesAndCollections() {
                 };
                 if (dryRun) return res.json({ dry_run:true, summary, castles:plans.map(plan => ({ _id:String(plan.castle._id), name:plan.castle.name, history_count:plan.history.length })) });
 
+                let savedDocs=[];
                 if (plans.length) {
-                    await collections.castle.bulkWrite(plans.map(plan => {
-                        const primaryCountryId = toObjectId(plan.history[0]?.country_id) || plan.history[0]?.country_id || null;
-                        return { updateOne:{ filter:{ _id:plan.castle._id }, update:{ $set:{ history:plan.history, country_id:primaryCountryId, updatedAt:new Date(), lastModifiedBy:req.user.username } } } };
-                    }));
+                    const saved=await mapEditHistory.update(plans.map(plan=>({kind:'marker',id:String(plan.castle._id),expected:editRevision(plan.castle),update:{$set:{history:plan.history,country_id:toObjectId(plan.history[0]?.country_id)||plan.history[0]?.country_id||null,lastModifiedBy:req.user.username}}})),req.user);
+                    savedDocs=saved.documents.map(item=>item.document);
                     const updatedDocs = await collections.castle.find({ _id:{ $in:plans.map(plan => plan.castle._id) } }).toArray();
                     for (const doc of updatedDocs) {
                         await syncCastleHistoricalRelations(doc);
@@ -2866,16 +2867,10 @@ async function setupRoutesAndCollections() {
                     }
                     await logActivity('castle_update', req.user.username, req.user.position || '', `${country.name || '국가'} 통치 기록 ${plans.length}개 성`, { category:'geography', count:plans.length }, req.user.userId);
                 }
-                res.json({ ok:true, summary, castles:plans.map(plan => ({
-                    ...plan.castle,
-                    history:plan.history,
-                    country_id:toObjectId(plan.history[0]?.country_id) || plan.history[0]?.country_id || null,
-                    updatedAt:new Date(),
-                    lastModifiedBy:req.user.username
-                })) });
+                res.json({ok:true,summary,castles:savedDocs});
             } catch (error) {
                 console.error('성 통치 기록 일괄 처리 실패:', error);
-                res.status(500).json({ message:'성 통치 기록 일괄 처리 실패', error:error.message });
+                res.status(error.status||500).json({ message:error.status?error.message:'성 통치 기록 일괄 처리 실패',code:error.code,error:error.message });
             }
         });
         
@@ -6416,7 +6411,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
         // POST: 새 그리기 정보 추가
         app.post('/api/drawings', verifyAdmin, async (req, res) => {
             try {
-                const newDrawing = req.body;
+                const newDrawing = req.body;newDrawing._editRevision=0;delete newDrawing._expectedRevision;
                 if (newDrawing._id) delete newDrawing._id;
                 const result = await collections.drawings.insertOne(newDrawing);
                 res.status(201).json({ message: "Drawing 추가 성공", id: result.insertedId.toString() });
@@ -6459,12 +6454,14 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 const updatedDrawing = req.body;
                 if (updatedDrawing._id) delete updatedDrawing._id;
 
-                const result = await collections.drawings.updateOne({ _id: _id }, { $set: updatedDrawing });
+                const saved=await mapEditHistory.update([{kind:'drawing',id,expected:expectedRevision(req),update:{$set:updatedDrawing}}],req.user);
+                const result={matchedCount:1};
+                setEditVersion(res,saved.documents[0].document);
                 if (result.matchedCount === 0) return res.status(404).json({ message: "그리기 정보를 찾을 수 없습니다." });
-                res.json({ message: "Drawing 정보 업데이트 성공" });
+                res.json({ message: "Drawing 정보 업데이트 성공",drawing:saved.documents[0].document });
             } catch (error) {
                 console.error("Drawing 정보 업데이트 중 오류:", error);
-                res.status(500).json({ message: "Drawing 정보 업데이트 실패", error: error.message });
+                res.status(error.status||500).json({ message:error.status?error.message:"Drawing 정보 업데이트 실패",code:error.code,error:error.message });
             }
         });
 
@@ -6740,6 +6737,8 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 const processedTerritories = newTerritories.map((territory, index) => {
                     // _id 필드 제거
                     if (territory._id) delete territory._id;
+                    territory._editRevision = 0;
+                    delete territory._expectedRevision;
                     
                     // 1. 필수 필드 검증
                     if (!territory.name) {
@@ -7010,7 +7009,8 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 const source = await collections.territories.findOne({ _id });
                 if (!source) return res.status(404).json({ message: '복사할 영토를 찾을 수 없습니다.' });
 
-                const clone = { ...source };
+                const clone = { ...source, _editRevision: 0 };
+                delete clone._expectedRevision;
                 delete clone._id;
                 delete clone.osm_id;
                 delete clone.code;
@@ -7072,19 +7072,13 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     const territory = originals.get(String(unsafe.id));
                     return res.status(409).json({ message: `${territory?.name_ko || territory?.name || unsafe.id}의 면적이 크게 변했습니다. 잘못된 경계 구간 선택 가능성이 있어 저장을 중단했습니다.` });
                 }
-                const session = getMongoClient().startSession();
-                try {
-                    await session.withTransaction(async () => {
-                        const result = await collections.territories.bulkWrite(operations, { ordered: true, session });
-                        if (result.matchedCount !== updates.length) throw new Error('공유 경계 대상 영토 일부를 찾지 못했습니다.');
-                    });
-                } finally { await session.endSession(); }
+                const saved=await mapEditHistory.update(updates.map(update=>({kind:'territory',id:update.id,expected:update._expectedRevision??update._editRevision,update:{$set:{geometry:update.geometry,bbox:update.bbox,boundary_preserve:true}}})),req.user);
                 territoriesCache = null; territoriesCacheTime = null;
                 ids.forEach(id => _dirtyTerritoryIds.add(id));
                 _territoryDirty = true;
                 rebuildTerritoryTilesIncremental('공유 경계 수정', ids).catch(error =>
                     console.error('❌ [공유 경계 타일 재빌드 실패]', error.message));
-                res.json({ message: `영토 ${updates.length}개 경계 좌표 저장 완료`, ids: [...ids] });
+                res.json({ message: `영토 ${updates.length}개 경계 좌표 저장 완료`, ids: [...ids],revisions:saved.revisions });
             } catch (error) {
                 console.error('공유 경계 저장 실패:', error);
                 const conflict = Boolean(error.status || error.code === 11000);
@@ -7168,7 +7162,8 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 if (Object.keys(unsetFields).length) updateOp.$unset = unsetFields;
                 if (!Object.keys(updateOp).length) return res.json({ message: "변경 사항 없음" });
 
-                const result = await collections.territories.updateOne({ _id: _id }, updateOp);
+                const saved=await mapEditHistory.update([{kind:'territory',id,expected:expectedRevision(req),update:updateOp}],req.user);
+                const result={matchedCount:1};setEditVersion(res,saved.documents[0].document);
                 if (result.matchedCount === 0) return res.status(404).json({ message: "영토 정보를 찾을 수 없습니다." });
                 
                 // 🚀 캐시 무효화 + 즉시 증분 타일 재빌드 (백그라운드)
@@ -7180,10 +7175,10 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 rebuildTerritoryTilesIncremental('영토 수정', new Set([id])).catch(e =>
                     console.error('❌ [즉시 타일 재빌드 실패]', e.message));
                 
-                res.json({ message: "Territory 정보 업데이트 성공" });
+                res.json({ message: "Territory 정보 업데이트 성공",territory:saved.documents[0].document });
             } catch (error) {
                 console.error("Territory 정보 업데이트 중 오류:", error);
-                res.status(500).json({ message: "Territory 정보 업데이트 실패", error: error.message });
+                res.status(error.status||500).json({ message:error.status?error.message:"Territory 정보 업데이트 실패",code:error.code,error:error.message });
             }
         });
 
@@ -7197,24 +7192,11 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 const existing = await collections.territories.findOne({ _id }, { projection: { _id: 1, geometry: 1 } });
                 if (!existing?.geometry) return res.status(404).json({ message: '단순화할 영토 geometry를 찾을 수 없습니다.' });
 
-                const beforeVertices = countTerritoryGeometryVertices(existing.geometry);
-                const scriptPath = path.join(__dirname, 'simplify_territory.js');
-                const output = await new Promise((resolve, reject) => {
-                    require('child_process').execFile(
-                        process.execPath,
-                        [scriptPath, id, String(targetVertices)],
-                        { cwd: __dirname, timeout: 120000, maxBuffer: 1024 * 1024 },
-                        (error, stdout, stderr) => {
-                            if (error) {
-                                error.message = String(stderr || stdout || error.message).trim();
-                                reject(error);
-                            } else resolve(String(stdout || '').trim());
-                        }
-                    );
-                });
-
-                const updated = await collections.territories.findOne({ _id }, { projection: { geometry: 1, bbox: 1 } });
-                const afterVertices = countTerritoryGeometryVertices(updated?.geometry);
+                const {calculateSimplification}=require('./simplify_territory');
+                const simplified=calculateSimplification(existing.geometry,targetVertices);
+                const saved=await mapEditHistory.update([{kind:'territory',id,expected:expectedRevision(req),update:{$set:{geometry:simplified.geometry,bbox:simplified.bbox,boundary_preserve:true}}}],req.user);
+                const updated=saved.documents[0].document;setEditVersion(res,updated);
+                const beforeVertices=simplified.beforeVertices,afterVertices=simplified.afterVertices,output='이력을 기록하며 단순화했습니다.';
                 territoriesCache = null;
                 territoriesCacheTime = null;
                 _dirtyTerritoryIds.add(id);
@@ -7228,13 +7210,14 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     targetVertices,
                     beforeVertices,
                     afterVertices,
+                    _editRevision:editRevision(updated),
                     geometry: updated?.geometry,
                     bbox: updated?.bbox,
                     output
                 });
             } catch (error) {
                 console.error('영토 단순화 실패:', error);
-                res.status(500).json({ message: '영토 단순화 실패', error: error.message });
+                res.status(error.status||500).json({ message:error.status?error.message:'영토 단순화 실패',code:error.code,error:error.message });
             }
         });
 
@@ -7246,7 +7229,8 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 if (!_id) return res.status(400).json({ message: "잘못된 ID 형식입니다." });
                 const { hidden } = req.body; // true or false
                 const val = hidden === true || hidden === 'true';
-                await collections.territories.updateOne({ _id }, { $set: { hidden: val } });
+                const saved=await mapEditHistory.update([{kind:'territory',id,expected:expectedRevision(req),update:{$set:{hidden:val}}}],req.user);
+                setEditVersion(res,saved.documents[0].document);
                 // 캐시 무효화 + 타일 재빌드 (숨김 변경은 렌더링에 영향)
                 territoriesCache = null;
                 territoriesCacheTime = null;
@@ -7258,7 +7242,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 res.json({ message: `영토 숨김 ${val ? '처리' : '해제'} 완료`, hidden: val });
             } catch (error) {
                 console.error("Territory 숨김 처리 중 오류:", error);
-                res.status(500).json({ message: "숨김 처리 실패", error: error.message });
+                res.status(error.status||500).json({ message:error.status?error.message:"숨김 처리 실패",code:error.code,error:error.message });
             }
         });
 
@@ -7428,11 +7412,8 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 const { ObjectId } = require('mongodb');
                 const update = req.body;
                 delete update._id;
-                const result = await collections.naturalFeatures.findOneAndUpdate(
-                    { _id: new ObjectId(req.params.id) },
-                    { $set: update },
-                    { returnDocument: 'after' }
-                );
+                const saved=await mapEditHistory.update([{kind:'natural',id:req.params.id,expected:expectedRevision(req),update:{$set:update}}],req.user);
+                const result=saved.documents[0].document;setEditVersion(res,result);
                 if (!result) return res.status(404).json({ message: '자연 지형지물을 찾을 수 없습니다.' });
                 naturalFeaturesCache = null;
                 naturalFeaturesCacheTime = null;
@@ -7440,7 +7421,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 res.json(result);
             } catch (error) {
                 console.error('자연 지형지물 수정 오류:', error);
-                res.status(500).json({ message: '수정 실패', error: error.message });
+                res.status(error.status||500).json({ message:error.status?error.message:'수정 실패',code:error.code,error:error.message });
             }
         });
 
@@ -7463,7 +7444,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
         // 🌊 POST: 자연 지형지물 추가
         app.post('/api/natural-features', verifyToken, async (req, res) => {
             try {
-                const newFeature = req.body;
+                const newFeature = req.body;newFeature._editRevision=0;delete newFeature._expectedRevision;
                 if (newFeature._id) delete newFeature._id;
                 
                 // Validation
@@ -10435,6 +10416,39 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
         } catch (error) {
             res.status(500).json({ message: '채팅 전송 실패', error: error.message });
         }
+    });
+
+    app.use('/api/map-diagnostics',createMapDiagnosticsRouter({collections,verifyToken,runtime:{environment:process.env.VERCEL_ENV||process.env.NODE_ENV||'local',commit:String(process.env.VERCEL_GIT_COMMIT_SHA||'').slice(0,12)}}));
+
+    // 지도 편집 이력은 원본 저장과 같은 MongoDB 트랜잭션에서 기록한다.
+    const mapEditHistory = createMapEditHistory({collections,getMongoClient,validateGeometry(kind,after){
+        if(kind==='territory'&&after.geometry&&_geometryHasSelfIntersection(after.geometry))throw Object.assign(new Error('자기교차가 있는 경계는 복원할 수 없습니다.'),{status:400});
+    }});
+    const historyAccess=(req,res,next)=>{
+        if(req.user?.isGuest||!['admin','superuser','사관','정사관','수사관'].includes(req.user?.role))return res.status(403).json({message:'편집 권한이 필요합니다.'});next();
+    };
+    app.get('/api/edit-history/:kind/:id',verifyToken,historyAccess,async(req,res)=>{
+        try{res.json(await mapEditHistory.list(req.params.kind,req.params.id,req.query));}
+        catch(error){res.status(error.status||500).json({message:error.message,code:error.code});}
+    });
+    app.get('/api/edit-history/:kind/:id/:revisionId',verifyToken,historyAccess,async(req,res)=>{
+        try{res.json(await mapEditHistory.detail(req.params.kind,req.params.id,req.params.revisionId));}
+        catch(error){res.status(error.status||500).json({message:error.message,code:error.code});}
+    });
+    app.post('/api/edit-history/:kind/:id/:revisionId/restore',verifyAdmin,async(req,res)=>{
+        try{
+            const result=await mapEditHistory.restore(req.params.kind,req.params.id,req.params.revisionId,req.body,req.user);
+            let syncPending=false;const territoryIds=new Set();
+            for(const item of result.documents){
+                try{
+                    if(item.kind==='marker'){_castleCache=null;_castleCacheTime=0;patchCastleInStaticFile('upsert',item.document);await syncCastleHistoricalRelations(item.document);}
+                    if(item.kind==='territory'){territoriesCache=null;territoriesCacheTime=null;_dirtyTerritoryIds.add(item.id);territoryIds.add(item.id);_territoryDirty=true;}
+                    if(item.kind==='natural'){naturalFeaturesCache=null;naturalFeaturesCacheTime=null;}
+                }catch(error){syncPending=true;console.error('복원 후 파생 데이터 갱신 실패:',error.message);}
+            }
+            if(territoryIds.size)rebuildTerritoryTilesIncremental('수정 이력 복원',territoryIds).catch(error=>console.error('복원 타일 재빌드 실패:',error.message));
+            res.json({...result,syncPending,message:syncPending?'원본 복원 완료 · 표시 데이터 갱신은 다시 시도합니다.':'이전 버전 복원 완료'});
+        }catch(error){res.status(error.status||500).json({message:error.message,code:error.code});}
     });
 
     isAppSetup = true; // Mark setup as complete

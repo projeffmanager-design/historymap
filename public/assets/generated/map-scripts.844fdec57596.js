@@ -45,6 +45,49 @@
   var _tgAOverlapCandidates=[];
   var _tgReferenceBId=null,_tgBoundarySelectMode=false,_tgBoundarySelected=new Map(),_tgBoundaryStroke=[],_tgBoundarySelecting=false;
 
+  var _tgDraftSession=null;
+  function _tgBeginDraft(full){
+    window.MapEditHistory?.attach('territory',full,document.getElementById('territory-geom-edit-bar'));
+    if(!window.localEditDrafts)return;
+    if(_tgDraftSession)_tgDraftSession.close();
+    _tgDraftSession=window.localEditDrafts.begin({kind:'territory',id:_tgEditId,title:'영토 · '+_tgTerritoryName(full),baseVersion:full.updatedAt||full.updated_at||null,
+      container:document.getElementById('territory-geom-edit-bar'),
+      capture:function(){return {state:_tgCapturePairState(),riverLinks:_tgRiverLinks,riverDraft:_tgRiverDraft,polygonOperations:_tgPolygonOperations,polygonMode:_tgPolygonMode,polygonPoints:_tgPolygonPoints};},
+      restore:function(data){
+        if(!data.state?.editedGeometry||!['Polygon','MultiPolygon'].includes(data.state.editedGeometry.type))throw new Error('복구할 영토 좌표를 확인할 수 없습니다.');
+        _tgStopPolygonDraw();
+        _tgRiverLinks=data.riverLinks||[];_tgRiverDraft=data.riverDraft||null;_tgPolygonOperations=data.polygonOperations||[];
+        if(window._is3dMode)_tgRestorePairState(data.state);
+        else{_tgEditedGeometry=data.state.editedGeometry;_tgRenderEditable(_tgEditedGeometry);}
+        _tgRiverButtons(true);
+        if(data.polygonMode&&data.polygonPoints?.length){_tgStartPolygonDraw(data.polygonMode);_tgPolygonPoints=data.polygonPoints;_tgPolygonDrawPreview();}
+        _tgSetMsg('💾 임시 경계를 복구했습니다. 확인 후 경계 저장을 눌러야 서버에 반영됩니다.','dirty');
+      }
+    });
+  }
+  window.localEditDrafts?.register('territory',async function(record){
+    if(!_tgCanLeaveEdit())return;
+    _tgResetEdit();_tgBarOpen(true);
+    if(window._is3dMode)await _tgOpen3dEdit(record.id,record.title);
+    else await _tgOpenEdit(record.id,record.title);
+  });
+
+  window._applyHistoryTerritoryRestore=async function(items){
+    var reopen=items.some(function(item){return item.id===String(_tgEditId);}),id=_tgEditId;
+    if(reopen)_tgResetEdit();
+    items.forEach(function(item){
+      delete _tgFullCache[item.id];
+      var list=window.territories||[],index=list.findIndex(function(row){return _tgDisplayId(row._id||row.id)===item.id;});
+      if(index>=0)list[index]=Object.assign({},list[index],item.document,{type:item.document.geometry?.type,coordinates:item.document.geometry?.coordinates});
+    });
+    window._invalidateUniqueTerritoriesRenderCache?.();
+    if(typeof _historyCountryOutlineCache!=='undefined')_historyCountryOutlineCache.clear();
+    if(typeof _dominantCountryCache!=='undefined')_dominantCountryCache.clear();
+    if(typeof _activeCastleTerritoryCache!=='undefined')_activeCastleTerritoryCache.clear();
+    if(typeof _simplifiedCoordsCache!=='undefined')_simplifiedCoordsCache.clear();
+    if(reopen){_tgBarOpen(true);if(window._is3dMode)await _tgOpen3dEdit(id);else await _tgOpenEdit(id);}
+  };
+
   /* ── 토큰 ─────────────────────────────────────────────────── */
   function _tgToken() {
     return localStorage.getItem('token') || sessionStorage.getItem('token') || '';
@@ -70,6 +113,7 @@
     return String(id||'');
   }
   function _tgSetMsg(msg, cls) {
+    if(cls==='dirty')_tgDraftSession?.change();
     var el = document.getElementById('territory-geom-edit-msg');
     if (!el) return;
     el.textContent = msg;
@@ -563,6 +607,7 @@
     _tg3dMarkers=[];
   }
   function _tg3dSetGeometry(geometry) {
+    _tgDraftSession?.change();
     var m=window.mlMap3d;if(!m)return;
     [_tgEditedGeometry].concat(_tgPairMembers.map(function(member){return member.geometry;})).filter(Boolean).forEach(function(g){_tgGeometryRings(g).forEach(function(r){if(r.length>2)r[r.length-1]=r[0].slice();});});
     var fc={type:'FeatureCollection',features:[{type:'Feature',properties:{_id:_tgEditId},geometry:geometry}]};
@@ -1973,6 +2018,7 @@
       _tg3dZoomHandler=function(){if(_tgEditMode&&_tgEditedGeometry&&!_tgPolygonMode&&!window._territoryRiverPickActive)_tg3dRefreshMarkers();};
       m.on('moveend',_tg3dZoomHandler);
       _tgSetMsg('편집 준비 완료 · 저장된 폴리곤 좌표가 기준입니다. 접경마다 상대 영토를 선택해 맞출 수 있습니다.');
+      _tgBeginDraft(full);
     }catch(e){if(session!==_tgSessionVersion)return;_tgClearPair();_tgSetMsg('❌ '+e.message,'err');_tgEditMode=false;}
   }
   function _tgEnter3dSelect() {
@@ -2229,6 +2275,7 @@
     return [_tgEditId].concat(_tgPairMembers.map(function(member){return member.id;})).filter(Boolean).map(String);
   };
   function _tgCacheFull(id, full){
+    window.MapEditHistory?.track('territory',full,true);
     delete _tgFullCache[id];_tgFullCache[id]=full;
     var pins=new Set(window._getTerritoryEditMemoryPins());
     Object.keys(_tgFullCache).forEach(function(key){
@@ -2250,6 +2297,7 @@
 
   /* ── geoman 편집 이벤트 → geometry 동기화 ────────────────── */
   function _tgSync() {
+    _tgDraftSession?.change();
     if (!_tgEditableLayer) return;
     var geometry = _tgNorm(_tgEditableLayer.toGeoJSON());
     if (!geometry) { _tgSetMsg('❌ geometry 변환 실패','err'); return; }
@@ -2433,6 +2481,7 @@
       _tgPolygonButtons(true);
       if (vCount<=VLIMIT)
         _tgSetMsg('꼭지점 드래그 → 이동  ·  우클릭 → 삭제  ·  자연환경에 맞게 경계를 조정하세요.');
+      _tgBeginDraft(full);
 
     } catch(e) {
       if(session!==_tgSessionVersion)return;
@@ -2443,6 +2492,7 @@
 
   /* ── 취소 ──────────────────────────────────────────────────── */
   function _tgResetEdit() {
+    _tgDraftSession?.close();_tgDraftSession=null;
     _tgSessionVersion++;
     _tgSelectMode=false; _tgEditMode=false;
     _tgStopEraser(true);
@@ -2654,6 +2704,7 @@
     _tgSetMsg('저장 중...');
     _tgSetSaving(true);
 
+    var draftCheckpoint=_tgDraftSession?.checkpoint?.();
     try {
       var saveStartedAt=Date.now();
       /* ① DB 저장 */
@@ -2704,6 +2755,7 @@
       if(typeof showToast==='function')showToast(pairMode?'↔ 공유 경계 '+(pairUpdates.length+1)+'개 영토 저장 완료 · 타일 재빌드 중…':'🗺️ 경계 저장 완료 · 타일 재빌드 중…','info');
 
       /* ⑤ 도구창을 유지하고 다음 영토 선택으로 바로 돌아간다. */
+      await _tgDraftSession?.committed(draftCheckpoint);_tgDraftSession=null;
       await _tgContinueSelection(pairMode?'✅ 공유 경계 저장 완료':'✅ 경계 저장 완료');
 
     } catch(e){
