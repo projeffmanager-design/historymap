@@ -24,6 +24,47 @@ test('a detached polygon becomes part of the same MultiPolygon territory', () =>
     assert.deepEqual(original, before, 'preview must not change the input geometry');
 });
 
+// Two islands touch at a vertex on the other island's edge, with overlapping
+// bounding boxes. This is the topology that previously blocked Incheon edits.
+const touchingIslands = () => ({ type: 'MultiPolygon', coordinates: [
+    [[[0, 0], [4, 0], [0, 4], [0, 0]]],
+    [[[2, 2], [4, 4], [6, 2], [2, 2]]]
+] });
+
+test('point-touching islands allow additions, exclusions and save replay without losing either island', () => {
+    for (const [operation, mask, expectedArea] of [
+        ['add', rectangle(8, 0, 2), 16],
+        ['subtract', rectangle(0.25, 0.25, 0.5), 11.75]
+    ]) {
+        const original = touchingIslands(), before = clone(original);
+        const result = applyPolygonOperation(original, mask, operation);
+        assert.equal(geometryArea(result), expectedArea);
+        assert.equal(geometryContainsPoint(result, 1, 1), true);
+        assert.equal(geometryContainsPoint(result, 4, 3), true);
+        assert.equal(geometryContainsPoint(result, 9, 1), operation === 'add');
+        assert.equal(geometryContainsPoint(result, 0.5, 0.5), operation !== 'subtract');
+        assert.equal(polygonEditAreaChange(original, result, [{ geometry: original, polygon: mask, operation }]).unsafe, false);
+        assert.deepEqual(original, before);
+    }
+});
+
+test('component validation rejects interior overlap including containment, while preserving islands inside holes', () => {
+    const mask = rectangle(20, 0, 1);
+    for (const inner of [rectangle(2, 2, 4), rectangle(1, 1, 1), rectangle(0, 0, 4)]) {
+        const original = { type: 'MultiPolygon', coordinates: [rectangle(0, 0, 4).coordinates, inner.coordinates] };
+        assert.throws(() => applyPolygonOperation(original, mask, 'add'), error =>
+            error.geometryRole === 'existing' && /겹칩니다/.test(error.message));
+    }
+    const original = { type: 'MultiPolygon', coordinates: [
+        [rectangle(0, 0, 10).coordinates[0], rectangle(2, 2, 6).coordinates[0]],
+        rectangle(3, 3, 2).coordinates
+    ] };
+    const result = applyPolygonOperation(original, mask, 'add');
+    assert.equal(geometryArea(result), 69);
+    assert.equal(geometryContainsPoint(result, 4, 4), true);
+    assert.equal(geometryContainsPoint(result, 6, 6), false);
+});
+
 test('existing zero-area backtracking spurs do not block a valid new polygon or its save', () => {
     const original = { type: 'Polygon', coordinates: [[
         [0, 0], [4, 0], [4, 4], [3, 4], [3, 3], [3, 3.5], [3, 4], [0, 4], [0, 0]
