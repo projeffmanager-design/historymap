@@ -20766,6 +20766,21 @@ const loadingMessages = [
         }
         window.closeCountryPanel = closeCountryPanel;
 
+        // 공유 링크는 탑바가 숨겨진 초기 로딩 중에도 패널을 열 수 있다.
+        // 최소 여백을 확보하고 탑바가 표시되거나 커질 때 실제 하단에 맞춘다.
+        function syncCountryFullscreenBounds() {
+            if (!panel.classList.contains('cdp-fullscreen')) return;
+            const topbar = document.getElementById('top-bar-container');
+            const fallback = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 46;
+            const top = Math.ceil(Math.max(fallback, topbar?.getBoundingClientRect().bottom || 0));
+            panel.style.setProperty('top', `${top}px`, 'important');
+            panel.style.setProperty('height', `${Math.max(180, window.innerHeight - top)}px`, 'important');
+        }
+        const countryTopbar = document.getElementById('top-bar-container');
+        if (countryTopbar && typeof ResizeObserver === 'function') {
+            new ResizeObserver(syncCountryFullscreenBounds).observe(countryTopbar);
+        }
+
         document.getElementById('cdp-fullscreen-btn')?.addEventListener('click', () => {
             if (panel.classList.contains('cdp-power-expanded')) {
                 window.NationalPower?.closeCountryAnalysis?.();
@@ -20775,9 +20790,7 @@ const loadingMessages = [
             const nextFullscreen = !panel.classList.contains('cdp-fullscreen');
             panel.classList.toggle('cdp-fullscreen', nextFullscreen);
             if (nextFullscreen) {
-                const top = Math.round(document.getElementById('top-bar-container')?.getBoundingClientRect().bottom || 0);
-                panel.style.setProperty('top', `${top}px`, 'important');
-                panel.style.setProperty('height', `${Math.max(180, window.innerHeight - top)}px`, 'important');
+                syncCountryFullscreenBounds();
             } else {
                 panel.style.removeProperty('top');
                 panel.style.removeProperty('height');
@@ -20792,9 +20805,7 @@ const loadingMessages = [
         });
         window.addEventListener('resize', () => {
             if (!panel.classList.contains('cdp-fullscreen') || window.innerWidth < 968) return;
-            const top = Math.round(document.getElementById('top-bar-container')?.getBoundingClientRect().bottom || 0);
-            panel.style.setProperty('top', `${top}px`, 'important');
-            panel.style.setProperty('height', `${Math.max(180, window.innerHeight - top)}px`, 'important');
+            syncCountryFullscreenBounds();
             if (_currentCInfo && panel.querySelector('[data-tab="lineage"]')?.classList.contains('active')) {
                 requestAnimationFrame(() => _renderLineage(_currentCInfo));
             }
