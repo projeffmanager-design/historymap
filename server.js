@@ -10418,6 +10418,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
         }
     });
 
+    app.use('/api/royal-lineages/goryeo', require('./lib/royalLineage').createRoyalLineageRouter({ collection:collections.siteSettings, verifyAdmin }));
     app.use('/api/map-diagnostics',createMapDiagnosticsRouter({collections,verifyToken,runtime:{environment:process.env.VERCEL_ENV||process.env.NODE_ENV||'local',commit:String(process.env.VERCEL_GIT_COMMIT_SHA||'').slice(0,12)}}));
 
     // 지도 편집 이력은 원본 저장과 같은 MongoDB 트랜잭션에서 기록한다.

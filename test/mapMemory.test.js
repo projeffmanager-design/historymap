@@ -218,3 +218,34 @@ test('bounded geometry estimates stop walking oversized input while default esti
  assert.equal(Memory.estimateBytes(array,10000),10001);assert.ok(reads<1000);
  assert.equal(Memory.estimateBytes([1,2]),64);assert.equal(Memory.estimateBytes([1,2],10000),64);
 });
+
+test('saved detached polygons update session and resident tiles and survive stale tile loads and panning', async () => {
+    const f=tileFixture();await f.load('a');
+    const original=f.territories.find(t=>t._id==='shared');
+    const geometry={type:'MultiPolygon',coordinates:[feature('shared').geometry.coordinates,feature('island',5).geometry.coordinates]};
+    f.context.window._applySavedTerritoryGeometries([{id:'shared',geometry,bbox:{minLng:0,minLat:0,maxLng:6,maxLat:1}}]);
+    assert.equal(f.context.window._sessionMapCache.territoriesById.get('shared'),original,'both caches must hold the same record');
+    assert.equal(original.coordinates,geometry.coordinates);
+    assert.equal(vm.runInContext('_tileResidency.retainedFeatures().get("shared").geometry',f.context),geometry);
+    // A different viewport tile still contains the pre-save one-polygon geometry.
+    for(let i=0;i<8;i++){await f.load('other'+i);f.prune('other'+i);}
+    assert.equal(original.type,'MultiPolygon');assert.equal(original.coordinates,geometry.coordinates);
+    assert.equal(vm.runInContext('_pendingSavedTerritories.size',f.context),1);
+    f.context.fetch=async()=>({ok:true,json:async()=>({features:[{...feature('shared'),geometry}]})});
+    await f.load('rebuilt');
+    assert.equal(vm.runInContext('_pendingSavedTerritories.size',f.context),0,'release save pins when rebuilt coordinates arrive');
+    f.prune('rebuilt');assert.equal(f.territories.find(t=>t._id==='shared').coordinates,geometry.coordinates);
+});
+
+test('a tile response from before post-save refresh cannot overwrite current cache generation', async () => {
+    const f=tileFixture();let finish;
+    f.context.fetch=()=>new Promise(resolve=>{finish=resolve;});
+    const pending=f.context._fetchTile({filename:'old'},'','/tiles','v1');
+    f.context.window._is3dMode=true;f.context.window.mlMap3d={getBounds:()=>({})};
+    let refreshed=0;f.context._loadNewViewportTiles=async()=>{refreshed++;};
+    await f.context.window._refreshSavedTerritoryTiles();
+    finish({ok:true,json:async()=>({features:[feature('old')]})});
+    assert.equal((await pending).length,0);
+    assert.equal(f.context._loadedTileFiles.has('old'),false);
+    assert.equal(refreshed,1);
+});

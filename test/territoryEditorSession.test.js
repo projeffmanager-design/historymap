@@ -261,6 +261,7 @@ test('2D save also returns to territory selection while keeping the tools open',
 
 test('a previous territory tile-build notification does not replace the next edit instructions', async () => {
     const f = fixture(), timers = [], toasts = [];
+    let refreshed = 0; f.context.window._refreshSavedTerritoryTiles = async () => { refreshed++; };
     f.context.location.hostname = 'localhost';
     f.context.setTimeout = callback => { timers.push(callback); };
     f.context.showToast = message => toasts.push(message);
@@ -275,6 +276,7 @@ test('a previous territory tile-build notification does not replace the next edi
     await timers.shift()();
     assert.equal(f.get('edit-msg').textContent, instructions);
     assert.match(toasts.at(-1), /타일 재빌드 완료/);
+    assert.equal(refreshed, 1, 'a completed build refreshes tile contents without interrupting the next edit');
 });
 
 test('right-click entry opens the exact territory without a second map click in 2D and 3D', async () => {
@@ -425,4 +427,14 @@ test('territory draft captures edited coordinates and restores them without a se
 test('failed territory save retains its recovery draft',async()=>{
  let committed=false;const manager={register(){},begin(){return {change(){},close(){},committed(){committed=true;}};}};
  const f=fixture(true,manager);await f.open();await f.choose('A');f.move();f.control.fetch=async()=>({ok:false,json:async()=>({message:'save failed'})});await f.get('save-btn').click();assert.equal(committed,false);assert.equal(f.get('edit-bar').classList.contains('open'),true);
+});
+
+test('successful saves publish committed geometry to the shared tile cache before editor cleanup', async () => {
+    const f=fixture(),published=[];
+    f.context.window._applySavedTerritoryGeometries=updates=>published.push(updates);
+    await f.open();await f.choose('A');f.move();await f.get('save-btn').click();
+    assert.equal(published.length,1);assert.equal(published[0][0].id,'A');
+    const sent=JSON.parse(f.requests.find(req=>req.method==='PUT').body);
+    assert.deepEqual(JSON.parse(JSON.stringify(published[0][0].geometry)),sent.geometry);
+    assert.equal(f.sources.has('territory-3d-edit'),false);
 });

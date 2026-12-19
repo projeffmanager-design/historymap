@@ -2560,6 +2560,7 @@
         if(response.ok){
           var status=await response.json();var build=status.lastBuild;
           if(build&&Number(build.startedAt)>=saveStartedAt&&build.status==='completed'){
+            await window._refreshSavedTerritoryTiles?.();
             var message='✅ 타일 재빌드 완료 · '+(build.mode||'증분')+' · '+(build.tileCount||0)+'개 · '+(build.elapsedSeconds||0)+'초';
             if(typeof showToast==='function')showToast(message,'success');
             if(editSession===_tgSessionVersion)_tgSetMsg(message,'ok');return;
@@ -2729,8 +2730,12 @@
 
       /* ③ 수정 좌표를 즉시 유지한다. 재빌드 전 구 타일을 다시 읽어 덮어쓰지 않는다. */
 
-      /* ④ territories 메모리의 실제 벡터 좌표까지 갱신 */
-      if (window.territories) {
+      /* ④ 렌더러·세션·타일 메모리에 같은 저장 좌표를 반영한다. */
+      if (typeof window._applySavedTerritoryGeometries === 'function') {
+        window._applySavedTerritoryGeometries([
+          Object.assign({},_tgFullCache[_tgEditId],{id:_tgEditId,geometry:geometry,bbox:bbox})
+        ].concat(pairUpdates));
+      } else if (window.territories) {
         function patchTerritory(id, newGeometry, newBbox) {
           window.territories.forEach(function(t, index) {
             if (_tgDisplayId(t._id||t.id)!==String(id)) return;

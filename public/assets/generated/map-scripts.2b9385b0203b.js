@@ -11129,6 +11129,23 @@ const loadingMessages = [
       const TILE_FADE_MS        = _tileStrategyConfig.fadeMs;
 
       // Parsed coordinates have a byte budget; raw files remain in the browser HTTP cache.
+      // Keep committed geometry authoritative until a rebuilt tile confirms it.
+      // Values share the same coordinate tree as the visible territory, not a clone.
+      const _pendingSavedTerritories = new Map();
+      let _territoryTileGeneration = 0;
+      function _protectSavedTerritoryFeatures(features, confirmFresh = false) {
+          return features.map(feature => {
+              const id = String(feature.properties?._id?.$oid || feature.properties?._id || feature.id || '');
+              const saved = _pendingSavedTerritories.get(id);
+              if (!saved) return feature;
+              if (confirmFresh && MapMemory.geometryHash(feature.geometry) === MapMemory.geometryHash(saved.geometry)) {
+                  _pendingSavedTerritories.delete(id);
+                  return feature;
+              }
+              return { ...feature, geometry:saved.geometry, properties:{ ...feature.properties, bbox:saved.bbox } };
+          });
+      }
+
       const _tileFeaturesMemCache = new MapMemory.BudgetCache({
           maxBytes:(_tileDeviceMode === 'mobile' ? 16 : 32) * 1024 * 1024, maxEntries:24
       });
@@ -11139,7 +11156,7 @@ const loadingMessages = [
       function _tileCacheGet(filename) { return _tileFeaturesMemCache.get(`${_tileContentVersion}:${filename}`); }
       function _tileCacheSet(filename, features) { _tileFeaturesMemCache.set(`${_tileContentVersion}:${filename}`, features); }
       function _pruneTerritoryTiles(requiredTiles) {
-          const pins = new Set(window._getTerritoryEditMemoryPins?.() || []);
+          const pins = new Set([...(window._getTerritoryEditMemoryPins?.() || []), ..._pendingSavedTerritories.keys()]);
           const removed = _tileResidency.prune(new Set(requiredTiles.map(tile => tile.filename)), pins);
           if (!removed.length) return 0;
           removed.forEach(filename => _loadedTileFiles.delete(filename));
@@ -11357,17 +11374,20 @@ const loadingMessages = [
           // 🎨 [Quality-first] 메모리 LRU 캐시 확인 (force-refresh 후에도 재fetch 없이 즉시 복원)
           const cached = _tileCacheGet(tile.filename);
           if (cached) {
-              _tileResidency.track(tile.filename, cached);
+              const protectedFeatures = _protectSavedTerritoryFeatures(cached);
+              _tileResidency.track(tile.filename, protectedFeatures);
               _loadedTileFiles.add(tile.filename);
-              return cached;
+              return protectedFeatures;
           }
+          const generation = _territoryTileGeneration;
           _loadingTileFiles.add(tile.filename);
           try {
               const url = `${origin}${basePath}/${tile.filename}?v=${encodeURIComponent(_tileContentVersion || version)}`;
               const resp = await fetch(url); // 브라우저 캐시 허용 (no-cache 헤더 제거)
               if (!resp.ok) { console.warn(`타일 로드 실패: ${tile.filename}`); return []; }
               const data = await resp.json();
-              const features = data.features || [];
+              if (generation !== _territoryTileGeneration) return [];
+              const features = _protectSavedTerritoryFeatures(data.features || [], true);
               _loadedTileFiles.add(tile.filename);
               _tileCacheSet(tile.filename, features);
               _tileResidency.track(tile.filename, features);
@@ -11376,7 +11396,7 @@ const loadingMessages = [
               console.warn(`타일 오류: ${tile.filename}`, e);
               return [];
           } finally {
-              _loadingTileFiles.delete(tile.filename);
+              if (generation === _territoryTileGeneration) _loadingTileFiles.delete(tile.filename);
           }
       }
 
@@ -11428,6 +11448,44 @@ const loadingMessages = [
           window.territories = territories;
           return added;
       }
+
+      window._applySavedTerritoryGeometries = function(updates) {
+          for (const update of updates) {
+              const id = String(update.id || update._id?.$oid || update._id || '');
+              if (!id || !update.geometry) continue;
+              _pendingSavedTerritories.set(id, { geometry:update.geometry, bbox:update.bbox });
+              const cached = window._sessionMapCache.territoriesById.get(id);
+              const existing = territories.find(t => String(t._id?.$oid || t._id || t.id) === id);
+              const record = existing || cached || { ...update, _id:id, fromTile:true };
+              Object.assign(record, { type:update.geometry.type, coordinates:update.geometry.coordinates,
+                  geometry:update.geometry, bbox:update.bbox,
+                  geojson:{ type:'Feature', properties:record.geojson?.properties || {}, geometry:update.geometry } });
+              if (!existing) territories.push(record);
+              window._sessionMapCache.territoriesById.set(id, record);
+          }
+          // Eviction must see the same geometry as the renderer. Recalculate byte budgets.
+          for (const [filename, tile] of [..._tileResidency.tiles]) {
+              _tileResidency.track(filename, _protectSavedTerritoryFeatures(tile.features));
+          }
+          _tileFeaturesMemCache.clear();
+          window.territories = territories;
+          window._invalidateUniqueTerritoriesRenderCache?.();
+      };
+
+      window._refreshSavedTerritoryTiles = async function() {
+          // A completed server build has a new index version and new HTTP cache keys.
+          _territoryTileGeneration++;
+          _loadedTileFiles.clear(); _loadingTileFiles.clear();
+          _tileFeaturesMemCache.clear(); _tileResidency.clear();
+          _tileIndexCache = null; _tilesBasePathCache = null; allTerritoriesLoaded = false;
+          const bounds = window._is3dMode && window.mlMap3d ? window.mlMap3d.getBounds() : map.getBounds();
+          await _loadNewViewportTiles(bounds);
+          window._invalidateUniqueTerritoriesRenderCache?.();
+          if (typeof getCurrentYearMonth === 'function' && typeof updateMap === 'function') {
+              const current = getCurrentYearMonth(); updateMap(current.year, current.month, false, true);
+          }
+          window._force3dTerritoryRefresh?.();
+      };
 
       // 타일 인덱스 + 경로 확정 (최초 1회 fetch)
       async function _ensureTileIndex() {
@@ -21046,8 +21104,9 @@ const loadingMessages = [
             document.getElementById('cdp-overview-content').style.display = 'block';
         }
 
-        function _renderKings(cInfo) {
+        function _renderKings(cInfo, initialView = null) {
             const container = document.getElementById('cdp-kings-list');
+            window.GoryeoRoyalLineage?.destroy(container);
 
             // kings 전역 객체: { country_id_string: [{name, start, end, start_month, end_month, summary}, ...] }
             const countryId = String(cInfo._id || '');
@@ -21107,6 +21166,18 @@ const loadingMessages = [
                     sourceRefId: king._id ? String(king._id) : String(allCountryKings.indexOf(king) >= 0 ? allCountryKings.indexOf(king) : sourceIndex)
                 }))
                 .sort((a, b) => (a.king.start || 0) - (b.king.start || 0));
+
+            if (window.GoryeoRoyalLineage?.isGoryeo(cInfo)) {
+                const current = typeof getCurrentYearMonth === 'function' ? getCurrentYearMonth() : {};
+                window.GoryeoRoyalLineage.mount(container, {
+                    kings:myKings, year:current.year, month:current.month, initialView,
+                    getCurrentTime:() => getCurrentYearMonth(),
+                    isAdmin:typeof currentUser !== 'undefined' && ['admin','superuser'].includes(currentUser?.role),
+                    getToken:() => localStorage.getItem('token') || sessionStorage.getItem('token') || '',
+                    onOpenKing:entry => window.heroSystem?.openSidebar?.(`king:${countryId}:${entry.sourceRefId}`)
+                });
+                return;
+            }
 
             if (!myKings.length) {
                 container.innerHTML = `<div class="cdp-empty">${activePhase
@@ -21975,7 +22046,7 @@ const loadingMessages = [
         };
 
         // ── 공개 함수: 패널 열기 ──
-        function showCountryInfoModal(cInfo, initialTab = 'overview') {
+        function showCountryInfoModal(cInfo, initialTab = 'overview', initialKingsView = null) {
             if (!cInfo) return;
             window.prepareMobilePanelTransition?.('country');
             _currentCInfo = cInfo;
@@ -22023,7 +22094,7 @@ const loadingMessages = [
 
             // 각 탭 렌더링
             _renderOverview(cInfo);
-            _renderKings(cInfo);
+            _renderKings(cInfo, initialKingsView);
             _renderMilitary(cInfo);
             _renderAdmin(cInfo);
             _renderFigures(cInfo);
@@ -27577,9 +27648,30 @@ kingSelect.addEventListener('change', () => {
             console.error('[init] initialize() threw — continuing anyway:', e);
         }
 
+        // 왕계보 공유는 지도 로딩을 기다리지 않고 국가 데이터 준비 후 바로 연다.
+        function openGoryeoLineageShareLink() {
+            const api = window.GoryeoRoyalLineage;
+            const shared = api?.readShareState(window.location.search);
+            if (!shared) return;
+            // 통합된 국가 객체에서도 고려 국호가 활성인 시점으로 찾는다.
+            const country = countries.map(item => getEffectiveCountryInfo(item,981,1)).find(item => api.isGoryeo(item));
+            if (!country) {
+                if (typeof showToast === 'function') showToast('고려 왕계보의 국가 자료를 찾을 수 없습니다.', 'error');
+                return;
+            }
+            monthInput.value = shared.month;
+            moveTimelineToYear(shared.year);
+            const effective = getCountryInfoById(country._id,shared.year,shared.month);
+            showCountryInfoModal(api.isGoryeo(effective) ? effective : country,'kings',shared);
+            const panel = document.getElementById('country-detail-panel');
+            if (!panel.classList.contains('cdp-fullscreen')) document.getElementById('cdp-fullscreen-btn')?.click();
+        }
+        openGoryeoLineageShareLink();
+
         // 공유 URL은 데이터와 3D 지도가 모두 준비된 뒤 한 번만 적용한다.
         (async function openMarkerShareLink() {
             const params = new URLSearchParams(window.location.search);
+            if (window.GoryeoRoyalLineage?.readShareState(window.location.search)) return;
             const markerId = params.get('marker');
             if (!markerId || !/^[a-f\d]{24}$/i.test(markerId)) return;
             const yearParam = params.get('year');
@@ -29593,6 +29685,7 @@ kingSelect.addEventListener('change', () => {
                     _loadingTileFiles = new Set();
                     _tileIndexCache = null;
                     _tilesBasePathCache = null;
+                    _pendingSavedTerritories.clear(); _territoryTileGeneration++;
                     _tileFeaturesMemCache.clear(); _tileResidency.clear();
                     allTerritoriesLoaded = false;
                     await loadTerritoryTiles();
