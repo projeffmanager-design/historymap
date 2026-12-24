@@ -562,31 +562,33 @@
         return resolvedId;
     }
 
+    function getActiveCountrySuzerains(country, year, month) {
+        if (!country) return [];
+        const point = yearMonthToTotalMonths(year, month);
+        const seen = new Set([String(country._id?.$oid || country._id || country.id || '')]);
+        const masters = [];
+        for (const relation of (Array.isArray(country.predecessor_relations) ? country.predecessor_relations : [])) {
+            if (relation.relation_type !== 'vassal' || !relation.predecessor_country_id) continue;
+            const id = String(relation.predecessor_country_id?.$oid || relation.predecessor_country_id);
+            if (seen.has(id)) continue;
+            const start = relation.year == null || relation.year === ''
+                ? -Infinity : yearMonthToTotalMonths(Number(relation.year), Number(relation.month) || 1);
+            const end = relation.end_year == null || relation.end_year === ''
+                ? Infinity : yearMonthToTotalMonths(Number(relation.end_year), Number(relation.end_month) || 12);
+            if (!(point >= start && point <= end)) continue;
+            const master = getCountryInfoById(id, year, month);
+            if (!isCountryActiveAt(master, year, month)) continue;
+            seen.add(id); masters.push(master);
+        }
+        return masters;
+    }
+
     function getMapCountryDisplayName(country, year, month) {
         if (!country) return '';
-        const formatName = item => {
-            const effective = getEffectiveCountryInfo(item, year, month) || item;
-            const name = effective.name || item.name || '';
-            const hanja = effective.name_zh || effective.name_chi || '';
-            return `${name}${hanja ? `(${hanja})` : ''}`;
-        };
-        const ownName = formatName(country);
-        // 종주국 통합 뷰에서는 속국 라벨 자체가 사라지므로 최상위 국가명만 표시한다.
-        if (territoryRelationView === 'suzerain') return ownName;
-        const point = yearMonthToTotalMonths(year, month);
-        const suzerainNames = [...new Set((Array.isArray(country.predecessor_relations) ? country.predecessor_relations : [])
-            .filter(relation => {
-                if (relation.relation_type !== 'vassal' || !relation.predecessor_country_id) return false;
-                const start = relation.year == null
-                    ? -Infinity : yearMonthToTotalMonths(Number(relation.year), Number(relation.month) || 1);
-                const end = relation.end_year == null
-                    ? Infinity : yearMonthToTotalMonths(Number(relation.end_year), Number(relation.end_month) || 12);
-                return point >= start && point <= end;
-            })
-            .map(relation => getCountryInfoById(relation.predecessor_country_id))
-            .filter(master => isCountryActiveAt(master, year, month))
-            .map(formatName))];
-        return suzerainNames.length ? `${suzerainNames.join('·')}:${ownName}` : ownName;
+        const effective = getEffectiveCountryInfo(country, year, month) || country;
+        const name = effective.name || country.name || '';
+        const hanja = effective.name_zh || effective.name_chi || '';
+        return `${name}${hanja ? `(${hanja})` : ''}`;
     }
 
     // 셋팅 함수: 문자열 또는 함수(territory, countryInfo, year, month) -> 스타일 객체
@@ -12264,6 +12266,7 @@ const loadingMessages = [
               const { year, month } = getCurrentYearMonth();
               updateMap(year, month);
               updateKingLabel(year, month);
+      window._refreshCountrySuzerainsForTime?.();
               if (typeof window._3dClearHeroCache === 'function') window._3dClearHeroCache();
               if (typeof window.__codexRefreshHeroPinsNow === 'function') {
                   window.__codexRefreshHeroPinsNow();
@@ -21035,6 +21038,41 @@ const loadingMessages = [
         // ── 렌더 함수 ──
         function _esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
+        function _renderSuzerains(cInfo) {
+            const container = document.getElementById('cdp-suzerains');
+            if (!container) return;
+            const { year, month } = getCurrentYearMonth();
+            const countryId = String(cInfo._id?.$oid || cInfo._id || cInfo.id || '');
+            const current = getCountryInfoById(countryId, year, month) || cInfo;
+            const masters = getActiveCountrySuzerains(current, year, month);
+            const entries = masters.map(master => ({
+                id:String(master._id?.$oid || master._id || master.id || ''),
+                name:getMapCountryDisplayName(master, year, month)
+            }));
+            const key = JSON.stringify([countryId, entries]);
+            if (container.dataset.countryRelationsKey === key) return;
+            container.dataset.countryRelationsKey = key;
+            container.replaceChildren();
+            container.hidden = !entries.length;
+            if (!entries.length) return;
+            const label = document.createElement('span'); label.textContent = '종주국 :';
+            container.append(label);
+            for (const entry of entries) {
+                const link = document.createElement('button');
+                link.type = 'button'; link.className = 'cdp-suzerain-link'; link.textContent = entry.name;
+                link.setAttribute('aria-label', `${entry.name} 국가정보 보기`);
+                link.addEventListener('click', () => {
+                    const time = getCurrentYearMonth();
+                    const target = getCountryInfoById(entry.id, time.year, time.month);
+                    if (target) showCountryInfoModal(target);
+                });
+                container.append(link);
+            }
+        }
+        window._refreshCountrySuzerainsForTime = () => {
+            if (_currentCInfo && panel.classList.contains('active')) _renderSuzerains(_currentCInfo);
+        };
+
         function _renderOverview(cInfo) {
             const isAdmin = currentUser && (currentUser.role === 'admin' || currentUser.role === 'superuser');
 
@@ -21513,7 +21551,7 @@ const loadingMessages = [
             return { startPoint, visualHeight };
         }
 
-        function _lineageCountryPhaseHtml(rawCountry, { clickable = true, root = false, namePrefix = '' } = {}) {
+        function _lineageCountryPhaseHtml(rawCountry, { clickable = true, root = false } = {}) {
             const countryId = String(rawCountry?._id || rawCountry?.id || '');
             const phases = (Array.isArray(rawCountry?.history) ? rawCountry.history : [])
                 .filter(phase => Number.isFinite(Number(phase.start_year ?? phase.start)))
@@ -21535,7 +21573,7 @@ const loadingMessages = [
                 const endPoint = Number.isFinite(endYear) ? yearMonthToTotalMonths(endYear, Number(rawCountry?.end_month) || 12) : Infinity;
                 const visualHeight = _lineagePeriodVisualHeight(startPoint, endPoint);
                 return `<${tag}${typeAttr} class="${root ? 'cdp-lineage-root' : 'cdp-lineage-node'}"${dataAttr} data-lineage-phase-start="${startPoint}" data-lineage-phase-end="${endPoint}" style="min-height:${visualHeight}px;display:flex;flex-direction:column;justify-content:center;box-sizing:border-box;">
-                    <span class="cdp-lineage-node-name">${namePrefix ? `<span class="cdp-lineage-vassal-prefix">${_esc(namePrefix)}:</span>` : ''}${_esc(effective?.name || rawCountry?.name || '국가명 미상')}</span>
+                    <span class="cdp-lineage-node-name">${_esc(effective?.name || rawCountry?.name || '국가명 미상')}</span>
                     ${Number.isFinite(startYear) ? `<span class="cdp-lineage-phase-period">${_esc(`${formatYear(startYear)} ~ ${Number.isFinite(endYear) ? formatYear(endYear) : '현재'}`)}</span>` : ''}
                 </${tag}>`;
             }
@@ -21555,7 +21593,7 @@ const loadingMessages = [
                 const visualHeight = _lineagePeriodVisualHeight(startPoint, endPoint);
                 return `${index ? `<div class="cdp-lineage-phase-edge ${transitionType}">${transitionLabel}</div>` : ''}
                     <${tag}${typeAttr} class="${nodeClass}"${dataAttr} data-lineage-phase-id="${_esc(phase._id || '')}" data-lineage-phase-start="${startPoint}" data-lineage-phase-end="${endPoint}" style="min-height:${visualHeight}px;display:flex;flex-direction:column;justify-content:center;box-sizing:border-box;">
-                        <span class="cdp-lineage-node-name">${namePrefix ? `<span class="cdp-lineage-vassal-prefix">${_esc(namePrefix)}:</span>` : ''}${_esc(phase.name || rawCountry.name || '국호 미상')}${phase.name_zh ? ` (${_esc(phase.name_zh)})` : ''}</span>
+                        <span class="cdp-lineage-node-name">${_esc(phase.name || rawCountry.name || '국호 미상')}${phase.name_zh ? ` (${_esc(phase.name_zh)})` : ''}</span>
                         <span class="cdp-lineage-phase-period">${_esc(period)}</span>
                         ${index === 0 ? `<span class="cdp-lineage-node-base">동일 국가 객체 · ${_esc(rawCountry.name || '')}</span>` : ''}
                     </${tag}>`;
@@ -21949,11 +21987,9 @@ const loadingMessages = [
                 const id = String(country._id || country.id || '');
                 const incomingTypes = edges.filter(edge => edge.toId === id).map(edge => edge.relation?.relation_type);
                 const subordinate = incomingTypes.includes('split');
-                const activeSuzerainNames = activeSuzerainNamesFor(id);
-                const namePrefix = activeSuzerainNames.join('·');
                 const laneStyle = Number.isInteger(lane) ? ` style="grid-column:${lane + 1};"` : '';
                 return `<div class="cdp-lineage-unified-node${id === currentId ? ' selected' : ''}${subordinate ? ' subordinate' : ''}${extraClass}" data-lineage-country="${_esc(id)}"${laneStyle}>
-                    ${_lineageCountryPhaseHtml(country, { clickable:id !== currentId, namePrefix })}
+                    ${_lineageCountryPhaseHtml(country, { clickable:id !== currentId })}
                 </div>`;
             };
             const lineageRowHtml = row => {
@@ -22088,10 +22124,11 @@ const loadingMessages = [
             const startStr = cInfo.start != null ? `${cInfo.start < 0 ? 'B.C. ' + Math.abs(cInfo.start) : 'A.D. ' + cInfo.start}` : '?';
             const endStr   = cInfo.end   != null ? `${cInfo.end   < 0 ? 'B.C. ' + Math.abs(cInfo.end)   : 'A.D. ' + cInfo.end}`   : '현재';
             document.getElementById('cdp-period').textContent = `${startStr} ~ ${endStr}${cInfo.ethnicity ? '  ·  ' + cInfo.ethnicity : ''}`;
+            _renderSuzerains(cInfo);
 
             // 편집 버튼 표시/숨김
-            document.getElementById('cdp-edit-btn').style.display = isAdmin ? 'block' : 'none';
-            document.getElementById('cdp-full-edit-btn').style.display = isAdmin ? 'block' : 'none';
+            document.getElementById('cdp-edit-btn').style.display = isAdmin ? 'inline-flex' : 'none';
+            document.getElementById('cdp-full-edit-btn').style.display = isAdmin ? 'inline-flex' : 'none';
 
             // 요청된 탭으로 초기화 (일반 진입은 개요, 계승 노드 진입은 계승 탭)
             panel.querySelectorAll('.cdp-tab').forEach(b => b.classList.remove('active'));
