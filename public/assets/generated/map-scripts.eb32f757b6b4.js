@@ -727,11 +727,11 @@
   }
 
   // 동물별 이모지
-  var ANIMAL_EMOJI = { horse:'🐎', buffalo:'🐃', monkey:'🐒', camel:'🐪' };
-  var ANIMAL_LABEL = { horse:'말', buffalo:'물소', monkey:'원숭이', camel:'낙타' };
+  var ANIMAL_EMOJI = { horse:'🐎', buffalo:'🐃', monkey:'🐒', camel:'🐪', duck:'🦆' };
+  var ANIMAL_LABEL = { horse:'말', buffalo:'물소', monkey:'원숭이', camel:'낙타', duck:'오리' };
 
   function makeAnimalIcon(d) {
-    var size = horsesToSize(d.annual_horses || d.annual_count || H_MIN);
+    var size = d.resource_type === 'duck' ? 24 : horsesToSize(d.annual_horses || d.annual_count || H_MIN);
     var emoji = ANIMAL_EMOJI[d.resource_type] || '🐎';
     return L.divIcon({
       html: '<span style="font-size:' + size + 'px;line-height:1;display:block;filter:drop-shadow(0 1px 3px rgba(0,0,0,.6))">' + emoji + '</span>',
@@ -743,6 +743,7 @@
   }
 
   function makePopup(d) {
+    if (d.resource_type === 'duck') return window.DuckHabitats.popup(d);
     var label = ANIMAL_LABEL[d.resource_type] || '동물';
     var emoji = ANIMAL_EMOJI[d.resource_type] || '🐾';
     var popup = '<div style="min-width:190px;font-size:12px">'
@@ -785,8 +786,10 @@
     if (_busy)   return false;
     _busy = true;
     try {
-      var r = await fetch('/api/resources?type=horse,buffalo,monkey,camel', { headers: { 'Authorization': 'Bearer ' + getToken() } });
+      var r = await fetch('/api/resources?type=horse,buffalo,monkey,camel,duck', { headers: { 'Authorization': 'Bearer ' + getToken() } });
+      if (!r.ok) throw new Error('서식지 조회 실패: ' + r.status);
       _data = await r.json();
+      if (!Array.isArray(_data)) throw new Error('잘못된 서식지 응답');
       buildLayer();
       _loaded = true;
       console.log('[동물서식지] ' + _data.length + '개 로드');
@@ -799,6 +802,19 @@
     return true;
   }
 
+  window.reloadAnimalHabitats = async function() {
+    if (!_loaded) return;
+    var previousLayer = _layer;
+    _loaded = false;
+    if (!await loadData()) return;
+    if (_on) {
+      var m = getMap();
+      if (m) { m.removeLayer(previousLayer); _layer.addTo(m); }
+      window._resourceData = window._resourceData || {};
+      window._resourceData.horse = _data.map(function(d) { return Object.assign({}, d, {_resType:'horse', _emoji:ANIMAL_EMOJI[d.resource_type] || '🐾'}); });
+      if (window._refresh3dResources) window._refresh3dResources();
+    }
+  };
   function getMap() { return window.map || null; }
 
   window.toggleHorse = async function(btn) {
@@ -811,7 +827,7 @@
       var cb = document.getElementById('menu-layer-horse');
       if (cb) cb.checked = true;
       window._resourceData = window._resourceData || {};
-      var ANIMAL_EMOJI2 = { horse:'🐎', buffalo:'🐃', monkey:'🐒', camel:'🐪' };
+      var ANIMAL_EMOJI2 = { horse:'🐎', buffalo:'🐃', monkey:'🐒', camel:'🐪', duck:'🦆' };
       window._resourceData.horse = _data.map(function(d){ return Object.assign({}, d, {_resType:'horse', _emoji: ANIMAL_EMOJI2[d.resource_type]||'🐾'}); });
     } else {
       m.removeLayer(_layer);

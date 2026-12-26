@@ -7,11 +7,30 @@
   'use strict';
   const instances = new WeakMap();
   const normalize = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[\s()（）·・_-]/g, '');
+  const goryeoNames = new Set(['고려', '고려高麗', '高麗', 'goryeo', 'koryo'].map(normalize));
+  const goguryeoNames = new Set(['고구려', '고구려高句麗', '고구려高麗', '고구리', '高句麗', 'goguryeo', 'koguryo', 'koguryŏ'].map(normalize));
+  function lineageIdentity(country) {
+    const entity = country?.active_country_phase || country || {};
+    const year = value => value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
+    return {
+      names: [entity.name, entity.name_ko, entity.name_zh, ...(Array.isArray(entity.aliases) ? entity.aliases : [])].filter(Boolean).map(normalize),
+      start: year(entity.start_year ?? entity.start),
+      end: year(entity.end_year ?? entity.end)
+    };
+  }
   function isGoryeo(country) {
-    const phase = country?.active_country_phase;
-    const entity = phase || country || {};
-    return [entity.name, entity.name_ko, entity.name_zh, ...(Array.isArray(entity.aliases) ? entity.aliases : [])]
-      .some(name => ['고려', '고려高麗', '高麗', 'goryeo', 'koryo'].map(normalize).includes(normalize(name)));
+    const { names, start, end } = lineageIdentity(country);
+    // 高麗 is also the name of Goguryeo's 427–668 phase. Only the Wang-era
+    // record may mount the 918–1392 reference lineage.
+    if ((end !== null && end < 918) || (start !== null && start > 1392)) return false;
+    if (names.some(name => goguryeoNames.has(name))) return false;
+    return names.some(name => goryeoNames.has(name));
+  }
+  function isGoguryeo(country) {
+    const { names, start, end } = lineageIdentity(country);
+    if ((start !== null && start > 668) || (end !== null && end < -37)) return false;
+    if (names.some(name => goguryeoNames.has(name))) return true;
+    return end !== null && end <= 668 && names.some(name => goryeoNames.has(name));
   }
   function matchKing(ruler, entries) {
     const names = [ruler.name, ruler.hanja, ruler.given?.split(' ')[0]].filter(Boolean).map(normalize);
@@ -572,5 +591,5 @@
   }) : 0;
   return () => { observer?.disconnect(); cancelAnimationFrame(frame); cancelAnimationFrame(focusFrame); closeEditor?.(); };
   }
-  return { mount, destroy, isGoryeo, matchKing, ancestry, isCurrentKing, parseEvents, readShareState, shareView, buildShareUrl };
+  return { mount, destroy, isGoryeo, isGoguryeo, matchKing, ancestry, isCurrentKing, parseEvents, readShareState, shareView, buildShareUrl };
 });

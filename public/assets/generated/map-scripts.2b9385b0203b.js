@@ -21164,8 +21164,17 @@ const loadingMessages = [
             const activePhase = cInfo.active_country_phase || null;
             let visibleKings = allCountryKings;
 
-            // 하나의 국가 객체에 여러 국호가 합쳐진 경우 현재 패널의 국호에 속한 왕만 표시한다.
-            if (activePhase) {
+            const isGoguryeo = window.GoryeoRoyalLineage?.isGoguryeo?.(cInfo);
+            // 고구려→고려(427–668)는 같은 고씨 왕계보로 연결한다. 왕씨 고려와는
+            // 국가 ID가 같아도 재위 연대로 분리하고 원본 왕/인물 링크를 보존한다.
+            if (isGoguryeo) {
+                visibleKings = allCountryKings.filter(king => {
+                    const start = Number(king.start ?? king.start_year);
+                    const endRaw = king.end ?? king.end_year;
+                    const end = endRaw == null || endRaw === '' ? Infinity : Number(endRaw);
+                    return Number.isFinite(start) && start <= 668 && end >= -37;
+                });
+            } else if (activePhase) {
                 const normalizeAffiliation = value => String(value || '')
                     .normalize('NFKC')
                     .toLowerCase()
@@ -21186,7 +21195,18 @@ const loadingMessages = [
                     king.country_name,
                     king.country
                 ].map(normalizeAffiliation).filter(Boolean);
-                const explicitlyLinked = allCountryKings.filter(king =>
+                const phaseStartRaw = activePhase.start_year ?? activePhase.start;
+                const phaseStart = phaseStartRaw == null || phaseStartRaw === '' ? -Infinity : Number(phaseStartRaw);
+                const phaseEndRaw = activePhase.end_year ?? activePhase.end;
+                const phaseEnd = phaseEndRaw == null || phaseEndRaw === '' ? Infinity : Number(phaseEndRaw);
+                const periodKings = allCountryKings.filter(king => {
+                    const startRaw = king.start ?? king.start_year;
+                    const endRaw = king.end ?? king.end_year;
+                    const start = startRaw == null || startRaw === '' ? -Infinity : Number(startRaw);
+                    const end = endRaw == null || endRaw === '' ? Infinity : Number(endRaw);
+                    return start <= phaseEnd && end >= phaseStart;
+                });
+                const explicitlyLinked = periodKings.filter(king =>
                     (king.country_phase_id && String(king.country_phase_id) === String(activePhase._id)) ||
                     affiliationOf(king).some(name => phaseNames.has(name))
                 );
@@ -21195,10 +21215,7 @@ const loadingMessages = [
                     visibleKings = explicitlyLinked;
                 } else {
                     // 구형 왕 데이터에 국호 문자열이 없거나 표기가 다른 경우 재위 기간으로 보완한다.
-                    const phaseStart = Number(activePhase.start_year ?? activePhase.start);
-                    const phaseEndRaw = activePhase.end_year ?? activePhase.end;
-                    const phaseEnd = phaseEndRaw == null || phaseEndRaw === '' ? Infinity : Number(phaseEndRaw);
-                    visibleKings = allCountryKings.filter(king => {
+                    visibleKings = periodKings.filter(king => {
                         // 다른 국호가 명시된 왕을 기간만 겹친다는 이유로 포함하지 않는다.
                         if (affiliationOf(king).length) return false;
                         const kingStart = Number(king.start ?? king.start_year);
@@ -21283,7 +21300,7 @@ const loadingMessages = [
                     ${summary ? `<div class="cdp-king-desc">${sanitizeHeroDescriptionHtml(summary)}</div>` : ''}
                 </li>`;
             }).join('');
-            container.innerHTML = `<ul class="cdp-kings-timeline">${items}</ul>`;
+            container.innerHTML = `${isGoguryeo ? '<div class="cdp-section-title">고구려 고씨 왕계보</div>' : ''}<ul class="cdp-kings-timeline">${items}</ul>`;
 
             container.querySelectorAll('.cdp-king-name-link').forEach(button => {
                 button.addEventListener('click', () => {

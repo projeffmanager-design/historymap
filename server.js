@@ -6,6 +6,7 @@ const { createEditableObjectHandlers } = require('./lib/editableObjects');
 const { validateContributorUpdate, createContributorMemberSearch } = require('./lib/markerContributor');
 const { searchHistoryRecords, listHistorySources } = require('./lib/historySearch');
 const { ObjectId } = require('mongodb');
+const { getBuiltinDuckHabitat, mergeDuckHabitats, duckHabitatUpdate } = require('./lib/duckHabitats');
 const {createMapEditHistory,expectedRevision,revision:editRevision}=require('./lib/mapEditHistory');
 const {createMapDiagnosticsRouter}=require('./lib/mapDiagnosticsRoutes');
 const setEditVersion=(res,doc)=>res.set?.('X-Edit-Revision',String(editRevision(doc)));
@@ -4595,7 +4596,7 @@ app.get('/api/resources', async (req, res) => {
     const db = collections.countries.s.db;
     const filter = type ? { resource_type: { $in: type.split(',').map(t => t.trim()) } } : {};
     const data = await db.collection('resources').find(filter).toArray();
-    res.json(data);
+    res.json(mergeDuckHabitats(data, type));
   } catch (err) {
     console.error('/api/resources 오류:', err);
     res.status(500).json({ error: err.message });
@@ -4635,9 +4636,15 @@ app.put('/api/resources/:id', verifyAdmin, async (req, res) => {
     }
     if (doc.lat) doc.lat = parseFloat(doc.lat);
     if (doc.lng) doc.lng = parseFloat(doc.lng);
+    const builtin = getBuiltinDuckHabitat(req.params.id);
+    delete doc.catalog_deleted;
+    if (builtin && doc.resource_type && doc.resource_type !== 'duck') {
+      return res.status(400).json({ error: '기본 오리 서식지의 유형은 duck으로 유지해 주세요.' });
+    }
     await db.collection('resources').updateOne(
       { _id: new ObjectId(req.params.id) },
-      { $set: doc }
+      builtin ? duckHabitatUpdate(req.params.id, doc) : { $set: doc },
+      builtin ? { upsert: true } : {}
     );
     res.json({ ok: true });
   } catch (err) {
@@ -4651,7 +4658,13 @@ app.delete('/api/resources/:id', verifyAdmin, async (req, res) => {
   try {
     const db = collections.countries.s.db;
     const { ObjectId } = require('mongodb');
-    await db.collection('resources').deleteOne({ _id: new ObjectId(req.params.id) });
+    const col = db.collection('resources');
+    if (getBuiltinDuckHabitat(req.params.id)) {
+      await col.updateOne({ _id: new ObjectId(req.params.id) },
+        { $set: { resource_type: 'duck', catalog_deleted: true } }, { upsert: true });
+    } else {
+      await col.deleteOne({ _id: new ObjectId(req.params.id) });
+    }
     res.json({ ok: true });
   } catch (err) {
     console.error('DELETE /api/resources/:id 오류:', err);

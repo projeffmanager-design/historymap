@@ -3903,9 +3903,9 @@
 <script src="/public/globe-drawing-layer.js?v=20261125-2"></script>
 <script src="/public/map-runtime.js?v=20261122-speed-8"></script>
 <link rel="stylesheet" href="/public/goryeo-royal-lineage.css?v=20261219-5">
-<script src="/public/goryeo-royal-lineage.js?v=20261219-5"></script>
+<script src="/public/goryeo-royal-lineage.js?v=lineage-era-20261226-1"></script>
 <script src="/public/map-memory.js?v=20261122-speed-1"></script>
-<script src="/public/assets/generated/map-scripts.2b9385b0203b.js?v=country-suzerain-20261223-1-country-actions-20261219-1-country-close-topbar-20261219-1-goryeo-share-20261219-1-goryeo-admin-edit-20261219-1-goryeo-lineage-20261218-1-territory-save-display-20261201-1-marker-text-clarity-20261201-1-diagnostics-only-20261201-1-edit-history-20261130-1-edit-recovery-20261130-1-marker-popup-save-feedback-20261129-2-marker-description-images-20261129-1-king-country-identity-20261128-1-drawing-tool-20261125-2-night-map-local-20261029-1-river-selection-20261113-1-contribution-coordinates-20261114-1-unified-object-search-20261114-1-admin-contributor-member-picker-20261114-1-history-source-filter-1-place-types-20261114-2-history-place-visible-time-20261119-1-memory-20261121-4-river-edit-20261121-2-idle-memory-20261122-2-speed-8"></script>
+<script src="/public/assets/generated/map-scripts.2b9385b0203b.js?v=lineage-era-20261226-1-country-suzerain-20261223-1-country-actions-20261219-1-country-close-topbar-20261219-1-goryeo-share-20261219-1-goryeo-admin-edit-20261219-1-goryeo-lineage-20261218-1-territory-save-display-20261201-1-marker-text-clarity-20261201-1-diagnostics-only-20261201-1-edit-history-20261130-1-edit-recovery-20261130-1-marker-popup-save-feedback-20261129-2-marker-description-images-20261129-1-king-country-identity-20261128-1-drawing-tool-20261125-2-night-map-local-20261029-1-river-selection-20261113-1-contribution-coordinates-20261114-1-unified-object-search-20261114-1-admin-contributor-member-picker-20261114-1-history-source-filter-1-place-types-20261114-2-history-place-visible-time-20261119-1-memory-20261121-4-river-edit-20261121-2-idle-memory-20261122-2-speed-8"></script>
 
   <!-- 🚩 [추가] 사관 모집 팝업 모달 -->
   <style>
@@ -5463,7 +5463,8 @@ body.guest-mode #activity-feed-panel { display: none !important; }
 })();
 </script>
 
-<script src="/public/assets/generated/map-scripts.eb32f757b6b4.js?v=map-population-event-2"></script>
+<script src="/public/duck-habitats.js?v=duck-habitats-1"></script>
+<script src="/public/assets/generated/map-scripts.eb32f757b6b4.js?v=duck-habitats-1"></script>
 
 <!--  고려만리 로고 (BGM 바 바로 위 좌측 하단 고정) -->
 <div id="koreamanri-logo" style="
@@ -5628,6 +5629,7 @@ body.guest-mode #activity-feed-panel { display: none !important; }
         <option value="buffalo">🐃 물소</option>
         <option value="monkey">🐒 원숭이</option>
         <option value="camel">🐪 낙타</option>
+        <option value="duck">🦆 오리</option>
         <option value="silk">🧵 비단</option>
         <option value="salt">🧂 소금</option>
         <option value="gold">🧈 금</option>
@@ -5671,6 +5673,7 @@ body.guest-mode #activity-feed-panel { display: none !important; }
               <option value="buffalo">buffalo (물소)</option>
               <option value="monkey">monkey (원숭이)</option>
               <option value="camel">camel (낙타)</option>
+              <option value="duck">duck (오리)</option>
               <option value="silk">silk (비단)</option>
               <option value="salt">salt (소금)</option>
               <option value="gold">gold (금)</option>
@@ -5781,7 +5784,7 @@ body.guest-mode #activity-feed-panel { display: none !important; }
     document.getElementById('rc-empty').style.display = items.length ? 'none' : 'block';
     document.getElementById('rc-status').textContent = `전체 ${_allItems.length}개 / 표시 ${items.length}개`;
 
-    const TYPE_ICON = {horse:'🐎',buffalo:'🐃',monkey:'🐒',camel:'🐪',silk:'🧵',salt:'🧂',gold:'🧈',iron:'🪨',population:'👥'};
+    const TYPE_ICON = {horse:'🐎',buffalo:'🐃',monkey:'🐒',camel:'🐪', duck:'🦆',silk:'🧵',salt:'🧂',gold:'🧈',iron:'🪨',population:'👥'};
     items.forEach(it => {
       const tr = document.createElement('tr');
       tr.style.cssText = 'border-bottom:1px solid #1e2e3e;cursor:pointer;transition:background 0.15s;';
@@ -5898,6 +5901,7 @@ body.guest-mode #activity-feed-panel { display: none !important; }
       msg.style.color = '#4ecdc4';
       msg.textContent = '✅ 저장 완료';
       await rcLoadAll();
+      if (window.reloadAnimalHabitats) await window.reloadAnimalHabitats();
       setTimeout(rcCloseForm, 800);
     } catch(e) {
       msg.style.color = '#f08080';
@@ -5916,6 +5920,7 @@ body.guest-mode #activity-feed-panel { display: none !important; }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || data.message);
       await rcLoadAll();
+      if (window.reloadAnimalHabitats) await window.reloadAnimalHabitats();
     } catch(e) {
       alert('삭제 오류: ' + e.message);
     }
@@ -5934,7 +5939,9 @@ body.guest-mode #activity-feed-panel { display: none !important; }
       if (!res.ok) throw new Error(data.error || data.message || res.status);
       // 팝업 닫기 + 레이어 새로고침 알림
       if (window.map) window.map.closePopup();
-      alert('삭제되었습니다. 레이어를 다시 켜면 반영됩니다.');
+      if (window._sharedPopup3d) window._sharedPopup3d.remove();
+      if (window.reloadAnimalHabitats) await window.reloadAnimalHabitats();
+      alert('삭제되었습니다.');
     } catch(e) {
       alert('삭제 오류: ' + e.message);
     }
@@ -5951,7 +5958,10 @@ body.guest-mode #activity-feed-panel { display: none !important; }
     overlay.style.display = 'block';
     // 데이터가 없으면 먼저 로드 후 폼 열기
     const tryOpen = async () => {
-      if (!_allItems.length) await rcLoadAll();
+      if (!_allItems.some(x => String(x._id) === String(id))) {
+        document.getElementById('rc-type-filter').value = '';
+        await rcLoadAll();
+      }
       rcOpenForm(id);
       // 해당 항목의 타입으로 필터 맞추기
       const it = _allItems.find(x => String(x._id) === String(id));
@@ -6255,10 +6265,11 @@ window._refresh3dResources = function _refresh3dResources() {
     var emoji = d._emoji || '●';
     var name  = d.name_ko || d.name || '';
     var imgUrl = d._imgUrl || null;   // 비단 전용 이미지 URL
-    var size   = d._boltSize || d._tonSize || 20;
+    var size   = d.resource_type === 'duck' ? 24 : (d._boltSize || d._tonSize || 20);
 
     var el = document.createElement('div');
     el.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:1px;cursor:pointer;pointer-events:auto;';
+    if (d.resource_type === 'duck') el.title = name + ' · 현대 관측 참고 · ' + window.DuckHabitats.quantity(d);
 
     var iconHtml;
     if (imgUrl) {
@@ -6275,6 +6286,7 @@ window._refresh3dResources = function _refresh3dResources() {
     // 팝업 — 자원 타입별 상세 정보 (2D map 동일 포맷)
     var resType = d._resType || '';
     var popupHtml = (function() {
+      if (d.resource_type === 'duck') return window.DuckHabitats.popup(d);
       var s = '<div style="min-width:190px;font-size:12px;color:#e8d9b8">';
       if (resType === 'gold' || resType === 'iron') {
         var icon2 = resType === 'gold' ? '🧈' : '🪨';
@@ -6344,7 +6356,7 @@ window._refresh3dResources = function _refresh3dResources() {
         closeButton: true,
         closeOnClick: false,
         closeOnMove: false,
-        maxWidth: '260px',
+        maxWidth: d.resource_type === 'duck' ? '340px' : '260px',
         className: 'ml3d-popup',
         offset: [0, -size]
       }).setLngLat([lng, lat]).setHTML(popupHtml).addTo(mlMap);

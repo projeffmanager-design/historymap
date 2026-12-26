@@ -124,3 +124,58 @@ test('opening a shared lineage waits for country initialization, resolves merged
  context.window.location.search='?marker=123';context.openGoryeoLineageShareLink();assert.equal(opened.length,1);
  context.window.location.search='?lineage=goryeo';context.countries=[];context.openGoryeoLineageShareLink();assert.equal(opened.length,1);assert.equal(errors.length,1);
 });
+
+
+test('the 427–668 高麗 phase never mounts the 918–1392 Wang lineage',()=>{
+ const base={_id:'merged',name:'고려(高麗)',start:901,end:1392,aliases:['고려','高麗']};
+ const go={...base,active_country_phase:{name:'고려(高麗)',start_year:427,end_year:668}};
+ const wang={...base,active_country_phase:{name:'고려(高麗)',start_year:918,end_year:1392}};
+ assert.equal(lineage.isGoryeo(go),false);
+ assert.equal(lineage.isGoguryeo(go),true);
+ assert.equal(lineage.isGoryeo(wang),true);
+ assert.equal(lineage.isGoguryeo(wang),false);
+ assert.equal(lineage.isGoryeo({name:'高麗',start:427,end:668}),false);
+ assert.equal(lineage.isGoryeo({name:'고구려(高句麗)',aliases:['高麗','고려']}),false);
+ assert.equal(lineage.isGoguryeo({name:'고구려(高句麗)',start:-37,end:426}),true);
+ assert.equal(lineage.isGoryeo({name:'고려',start_year:'427',end_year:'668'}),false);
+ assert.equal(lineage.isGoryeo({name:'고려',start:1400,end:1500}),false);
+ assert.equal(lineage.isGoryeo({name:'고려',active_country_phase:{name:'조선',start_year:1392,end_year:1897}}),false);
+});
+
+test('merged Go and Wang rulers remain separate across both Goguryeo names and retain person references',()=>{
+ const source=fs.readFileSync(require.resolve('../public/assets/generated/map-scripts.2b9385b0203b.js'),'utf8');
+ const start=source.indexOf('        function _renderKings('),end=source.indexOf('        function _renderMilitary(',start);
+ const mounted=[],buttons=[],opened=[],container={innerHTML:'',querySelectorAll:()=>buttons};
+ const goKings=[{_id:'jumong',name:'고주몽',start:-37,end:-19,faction:'고구려(高句麗)'},
+  {_id:'gwanggaeto',name:'고담덕',start:391,end:412,faction:'고구려(高句麗)'},
+  {_id:'jangsu',name:'고거련',start:412,end:491,faction:'고구려(高句麗)'},
+  {_id:'bojang',name:'고장',start:642,end:668,faction:'고구려(高句麗)'}];
+ const wangKings=[{_id:'taejo',name:'왕건',start:877,end:943,faction:'고려(高麗)'},{_id:'gongyang',name:'왕요',start:1389,end:1392,faction:'고려(高麗)'}];
+ const context=vm.createContext({document:{getElementById:()=>container},window:{GoryeoRoyalLineage:{...lineage,destroy(){},mount:(el,options)=>mounted.push(options)},heroSystem:{openSidebar:id=>opened.push(id)}},
+  currentUser:{role:'guest'},kings:{merged:goKings.concat(wangKings,[{name:'궁예',start:882,end:918,faction:'후고구려(後高句麗)'}])},getCurrentYearMonth:()=>({year:650,month:1}),_esc:String,sanitizeHeroDescriptionHtml:String});
+ vm.runInContext(source.slice(start,end),context);
+ for(const phase of [{name:'고구려(高句麗)',start_year:-37,end_year:426},{name:'고려(高麗)',start_year:427,end_year:668}]){
+  context._renderKings({_id:'merged',name:phase.name,active_country_phase:phase});
+  assert.equal(mounted.length,0);
+  assert.match(container.innerHTML,/고구려 고씨 왕계보/);
+  for(const king of goKings){assert.ok(container.innerHTML.includes(king.name));assert.ok(container.innerHTML.includes('king:merged:'+king._id));}
+  assert.ok(!container.innerHTML.includes('왕건'));
+  assert.ok(!container.innerHTML.includes('궁예'));
+  assert.match(container.innerHTML,/현재 재위/);
+ }
+ context._renderKings({_id:'merged',name:'고려(高麗)',active_country_phase:{name:'고려(高麗)',start_year:918,end_year:1392}});
+ assert.equal(mounted.length,1);
+ assert.deepEqual(Array.from(mounted[0].kings,entry=>entry.sourceRefId),['taejo','gongyang']);
+});
+
+test('an explicit affiliation cannot pull a ruler from a different era into a same-named phase',()=>{
+ const source=fs.readFileSync(require.resolve('../public/assets/generated/map-scripts.2b9385b0203b.js'),'utf8');
+ const start=source.indexOf('        function _renderKings('),end=source.indexOf('        function _renderMilitary(',start);
+ const container={innerHTML:'',querySelectorAll:()=>[]};
+ const context=vm.createContext({document:{getElementById:()=>container},window:{GoryeoRoyalLineage:{...lineage,destroy(){}}},
+  kings:{merged:[{name:'이전 시대 왕',start:100,end:120,faction:'같은 국호'},{name:'후대 왕',start:900,end:920,faction:'같은 국호'}]},getCurrentYearMonth:()=>({year:110,month:1}),_esc:String,sanitizeHeroDescriptionHtml:String});
+ vm.runInContext(source.slice(start,end),context);
+ context._renderKings({_id:'merged',name:'같은 국호',active_country_phase:{name:'같은 국호',start_year:25,end_year:220}});
+ assert.match(container.innerHTML,/이전 시대 왕/);
+ assert.ok(!container.innerHTML.includes('후대 왕'));
+});
