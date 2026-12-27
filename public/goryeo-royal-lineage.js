@@ -311,6 +311,14 @@
     return [Math.max(meta.start,Number(phase.start_year ?? phase.start)), Math.min(meta.end,Number(phase.end_year ?? phase.end) || meta.end)];
   }
   root.querySelector('#grl-title').textContent = meta.title;
+  if (options.renderLineageNavigation) {
+    const top = make('div','grl-phase-nav-top');
+    const bottom = make('div','grl-phase-nav-bottom');
+    root.querySelector('.grl-header').after(top);
+    root.querySelector('.grl-sources').before(bottom);
+    options.renderLineageNavigation(top);
+    options.renderLineageNavigation(bottom);
+  }
   root.querySelector('.grl-period-scale').setAttribute('aria-label',formatYear(meta.start) + '부터 ' + formatYear(meta.end) + '까지');
   const sourceFooter = root.querySelector('.grl-sources');
   if (dynasty !== 'goryeo') {

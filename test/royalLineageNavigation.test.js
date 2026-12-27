@@ -38,7 +38,7 @@ test('month boundaries, BCE dates and legacy year fields work; missing starts ar
  const merged = {history:[{name:'시기 미상',start_year:''},after,before]};
  assert.equal(navigation.getTargets({},merged,{year:0,month:5}).next.month,6);
  assert.equal(navigation.getTargets({},merged,{year:0,month:6}).previous.year,-2);
- assert.equal(navigation.getTargets({},merged,{year:-3,month:1}).next,null);
+ assert.equal(navigation.getTargets({},merged,{year:-3,month:1}).next.year,-2);
  assert.equal(navigation.getTargets({active_country_phase:{name:'다른 국호',start_year:100}},merged).next,null);
  assert.deepEqual(navigation.getTargets({},{}),{previous:null,next:null});
 });
@@ -89,11 +89,71 @@ test('the real country-panel handler switches year/month, keeps the kings tab an
  assert.deepEqual(moved[1],[-57,1]);assert.equal(opened[1][1],'kings');assert.equal(opened[1][0].active_country_phase._id,'saro');
 });
 
-test('both controls live outside the asynchronous Goryeo content and are refreshed on every country-panel opening',()=>{
+test('fallback controls surround the asynchronous family tree and its mount receives the shared navigation renderer',()=>{
  const html=fs.readFileSync(require.resolve('../index.html'),'utf8');
  assert.match(html,/<div id="cdp-kings-phase-nav-top" hidden><\/div>\s*<div id="cdp-kings-list"><\/div>\s*<div id="cdp-kings-phase-nav-bottom" hidden><\/div>/);
  assert.ok(html.indexOf('/public/royal-lineage-navigation.js')<html.indexOf('/public/assets/generated/map-scripts.2b9385b0203b.js'));
  const source=fs.readFileSync(require.resolve('../public/assets/generated/map-scripts.2b9385b0203b.js'),'utf8');
  const modal=source.slice(source.indexOf('        function showCountryInfoModal('));
- assert.ok(modal.indexOf('_renderKingsPhaseNavigation(cInfo);')<modal.indexOf('_renderKings(cInfo, initialKingsView);'));
+ assert.ok(modal.indexOf('_renderKingsPhaseNavigation(cInfo);')<modal.indexOf('_renderKings(cInfo, initialKingsView, renderLineageNavigation);'));
+});
+
+
+test('gaps retain the nearest previous and next records, including the April 1919 start month',()=>{
+ const empire={_id:'empire',name:'대한제국',start_year:1897,start_month:10,end_year:1910,end_month:8};
+ const republic={_id:'republic',name:'대한민국',start_year:1919,start_month:4};
+ const merged={_id:'merged',history:[empire,republic]};
+ const targets=navigation.getTargets({_countryPhaseMissing:true},merged,{year:1919,month:3});
+ assert.equal(targets.previous.name,'대한제국');assert.equal(targets.next.name,'대한민국');
+ assert.equal(targets.next.year,1919);assert.equal(targets.next.month,4);assert.equal(targets.next.countryId,'merged');
+});
+
+test('only recorded succession links produce other-country buttons and phase IDs scope the successor',()=>{
+ const first={_id:'first',name:'이전 국호',start_year:1,end_year:99};
+ const last={_id:'last',name:'이후 국호',start_year:100,end_year:199};
+ const parent={_id:'parent',history:[first,last]};
+ const child={_id:'child',name:'계승 왕조',start:200,predecessor_relations:[{predecessor_country_id:'parent',predecessor_phase_id:'last',relation_type:'continuation',year:200}]};
+ const unrelated=['vassal','conquest','trade','alliance'].map((relation_type,i)=>({_id:'other'+i,name:relation_type,start:200,predecessor_relations:[{predecessor_country_id:'parent',relation_type,year:200}]}));
+ const targets=navigation.getTargets({active_country_phase:last},parent,{},[parent,child,...unrelated]);
+ assert.equal(targets.next.name,'계승 왕조');assert.equal(targets.next.countryId,'child');assert.equal(targets.next.kind,'dynasty');
+ assert.equal(targets.nextChoices,undefined);
+ const ancient=navigation.getTargets({active_country_phase:first},parent,{},[parent,child]);
+ assert.equal(ancient.next.countryId,'parent');assert.equal(ancient.next.name,'이후 국호');
+ const foreign={_id:'foreign',name:'외부 선행국',start:50};
+ parent.predecessor_relations=[{predecessor_country_id:'foreign',relation_type:'merge',year:150}];
+ assert.equal(navigation.getTargets({active_country_phase:first},parent,{},[parent,foreign]).previous,null);
+});
+
+test('single-phase countries keep the manual picker; it lists actual ruler periods without inventing a next dynasty',()=>{
+ const baekje={_id:'baekje',name:'백제',start:-18,end:660};
+ const destinations=navigation.getDestinations([baekje,country,{_id:'empty',name:'왕 미등록',start:1}],{
+  baekje:[{start:-18,end:28}], 'merged-silla':[{start:-57,end:4},{start:514,end:540}]
+ });
+ assert.deepEqual(destinations.map(target=>target.name),['서라벌 / 사로국','백제','신라']);
+ const {element}=documentFixture(),host=element(),selected=[];
+ navigation.render(host,baekje,baekje,{destinations,onSelect:target=>selected.push(target)});
+ assert.equal(host.hidden,false);assert.equal(navigation.getTargets(baekje,baekje).next,null);
+ const label=host.children[0].children[0],select=label.children[1];
+ assert.equal(select['aria-label'],'다른 왕조 계보 선택');
+ select.value='2';select.handlers.change();assert.equal(selected[0].countryId,'merged-silla');assert.equal(selected[0].year,503);
+ select.value='';select.handlers.change();assert.equal(selected.length,1);
+ const scoped=navigation.getDestinations([country],{'merged-silla':[{start:514,end:540}]});
+ assert.equal(scoped.length,1);assert.equal(scoped[0].name,'신라');
+});
+
+test('the actual panel handler honors the destination country ID for explicit succession',()=>{
+ const source=fs.readFileSync(require.resolve('../public/assets/generated/map-scripts.2b9385b0203b.js'),'utf8');
+ const start=source.indexOf('        function _renderKingsPhaseNavigation('),end=source.indexOf('        function _renderKings(',start);
+ const parent={_id:'parent',name:'선행국',start:1,end:199};
+ const child={_id:'child',name:'계승국',start:200,predecessor_relations:[{predecessor_country_id:'parent',relation_type:'continuation',year:200}]};
+ const {document,element}=documentFixture(),hosts={'cdp-kings-phase-nav-top':element(),'cdp-kings-phase-nav-bottom':element()},monthInput={value:8},opened=[],moved=[];
+ document.getElementById=id=>hosts[id];
+ const context=vm.createContext({window:{RoyalLineageNavigation:navigation},document,countries:[parent,child],monthInput,
+  panel:{querySelector:()=>({scrollTop:900})},getCurrentYearMonth:()=>({year:100,month:8}),
+  moveTimelineToYear:year=>moved.push([year,Number(monthInput.value)]),
+  getCountryInfoById:(id,year,month)=>{assert.equal(id,'child');assert.equal(year,200);assert.equal(month,1);return child;},
+  showCountryInfoModal:(info,tab)=>opened.push([info,tab])});
+ vm.runInContext(source.slice(start,end),context);context._renderKingsPhaseNavigation(parent);
+ hosts['cdp-kings-phase-nav-top'].children[0].children[0].handlers.click();
+ assert.deepEqual(moved,[[200,1]]);assert.equal(opened[0][0],child);assert.equal(opened[0][1],'kings');
 });

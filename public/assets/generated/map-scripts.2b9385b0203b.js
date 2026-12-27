@@ -21196,18 +21196,20 @@ const loadingMessages = [
             const onSelect = target => {
                 monthInput.value = target.month;
                 moveTimelineToYear(target.year);
-                const next = getCountryInfoById(countryId, target.year, target.month);
+                const next = getCountryInfoById(target.countryId || countryId, target.year, target.month);
                 if (!next) return;
                 showCountryInfoModal(next, 'kings');
                 const body = panel.querySelector('.cdp-body');
                 if (body) body.scrollTop = 0;
             };
-            for (const id of ['cdp-kings-phase-nav-top','cdp-kings-phase-nav-bottom']) {
-                navigation.render(document.getElementById(id), cInfo, raw, {time, onSelect});
-            }
+            const allCountries = typeof countries !== 'undefined' ? countries : [];
+            const destinations = navigation.getDestinations?.(allCountries, typeof kings !== 'undefined' ? kings : {}) || [];
+            const renderNavigation = host => navigation.render(host, cInfo, raw, {time,onSelect,countries:allCountries,destinations});
+            for (const id of ['cdp-kings-phase-nav-top','cdp-kings-phase-nav-bottom']) renderNavigation(document.getElementById(id));
+            return renderNavigation;
         }
 
-        function _renderKings(cInfo, initialView = null) {
+        function _renderKings(cInfo, initialView = null, renderLineageNavigation = null) {
             const container = document.getElementById('cdp-kings-list');
             window.GoryeoRoyalLineage?.destroy(container);
             if (cInfo._countryPhaseMissing) {
@@ -21295,7 +21297,7 @@ const loadingMessages = [
             if (royalDynasty) {
                 const current = typeof getCurrentYearMonth === 'function' ? getCurrentYearMonth() : {};
                 window.GoryeoRoyalLineage.mount(container, {
-                    dynasty:royalDynasty, country:cInfo, kings:myKings, year:current.year, month:current.month, initialView,
+                    renderLineageNavigation, dynasty:royalDynasty, country:cInfo, kings:myKings, year:current.year, month:current.month, initialView,
                     getCurrentTime:() => getCurrentYearMonth(),
                     isAdmin:typeof currentUser !== 'undefined' && ['admin','superuser'].includes(currentUser?.role),
                     getToken:() => localStorage.getItem('token') || sessionStorage.getItem('token') || '',
@@ -22236,8 +22238,8 @@ const loadingMessages = [
 
             // 각 탭 렌더링
             _renderOverview(cInfo);
-            _renderKingsPhaseNavigation(cInfo);
-            _renderKings(cInfo, initialKingsView);
+            const renderLineageNavigation = _renderKingsPhaseNavigation(cInfo);
+            _renderKings(cInfo, initialKingsView, renderLineageNavigation);
             _renderMilitary(cInfo);
             _renderAdmin(cInfo);
             _renderFigures(cInfo);
