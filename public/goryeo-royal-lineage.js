@@ -1,4 +1,4 @@
-/* Goryeo's 34-ruler family view, adapted from the user-provided lineage HTML. */
+/* Shared royal-family view for Goryeo, Baekje and Silla, based on the user's sheets. */
 (function(global, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -6,6 +6,32 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function() {
   'use strict';
   const instances = new WeakMap();
+  const profiles = {
+    goryeo:{name:'고려',title:'고려 왕실 가계도',start:918,end:1392,count:34,eras:6,defaultYear:981,ticks:[918,1000,1100,1200,1300,1392]},
+    baekje:{name:'백제',title:'백제 왕실 가계도',start:-18,end:660,count:31,eras:4,defaultYear:346},
+    silla:{name:'신라',title:'신라 왕실 가계도',start:-57,end:935,count:56,eras:6,defaultYear:654}
+  };
+  function getDynasty(country) {
+    if (isGoryeo(country)) return 'goryeo';
+    const {names,start,end} = lineageIdentity(country);
+    if (names.some(name => ['백제','백제百濟','百濟','십제','십제十濟','十濟','baekje'].includes(name))
+      && (start === null || start <= 660) && (end === null || end >= -18)) return 'baekje';
+    if (names.some(name => /^(?:신라|新羅|신라新羅|사로국|서라벌|silla)$/.test(name) || /서라벌.*사로국/.test(name))
+      && (start === null || start <= 935) && (end === null || end >= -57)) return 'silla';
+    return null;
+  }
+  function scopedRulers(data, country) {
+    if (data.dynasty !== 'silla' || !country?.active_country_phase) return data.rulers;
+    const {start,end,names} = lineageIdentity(country);
+    if ((end !== null && end <= 502) || names.some(name => /사로국|서라벌/.test(name))) return data.rulers.filter(king => king.id <= 22);
+    if (start !== null && start >= 503) return data.rulers.filter(king => king.id >= 23);
+    return data.rulers;
+  }
+  const formatYear = value => Number(value) < 0 ? 'B.C. ' + Math.abs(Number(value)) : String(value);
+  const rulerLabel = (data, king) => {
+    if (!data.dynasty || data.dynasty === 'goryeo') return king.id === 3 || king.id === 10 ? `${king.name}(${king.hanja})` : king.name;
+    return king.hanja && !king.name.includes(king.hanja) ? `${king.name} (${king.hanja})` : king.name;
+  };
   const normalize = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[\s()（）·・_-]/g, '');
   const goryeoNames = new Set(['고려', '고려高麗', '高麗', 'goryeo', 'koryo'].map(normalize));
   const goguryeoNames = new Set(['고구려', '고구려高句麗', '고구려高麗', '고구리', '高句麗', 'goguryeo', 'koguryo', 'koguryŏ'].map(normalize));
@@ -50,15 +76,15 @@
     const king = data.rulers.find(item => item.id === id);
     if (!king) return [];
     return [...(king.parent ? ancestry(data, king.parent, seen) : []), ...(king.bridge || []),
-      king.id === 3 || king.id === 10 ? `${king.name}(${king.hanja})` : king.name];
+      rulerLabel(data, king)];
   }
   function isCurrentKing(king, options) {
     const year = Number(options.year), month = Number(options.month) || 1;
     if (!Number.isFinite(year)) return false;
-    const inReferenceReign = String(king.reigns || king.range).split('·').some(part => {
-      const years = part.match(/\d{3,4}/g)?.map(Number) || [];
+    const inReferenceReign = king.reigns ? String(king.reigns).split('·').some(part => {
+      const years = part.match(/\d+/g)?.map(Number) || [];
       return years.length && year >= years[0] && year <= (years[1] ?? years[0]);
-    });
+    }) : year >= king.start && year <= king.end;
     if (!inReferenceReign) return false;
     const entry = matchKing(king, options.kings || []);
     if (entry) {
@@ -70,33 +96,39 @@
     return true;
   }
   function readShareState(search) {
-    const params = new URLSearchParams(search);
-    if (params.get('lineage') !== 'goryeo') return null;
-    const era = params.get('era'), ruler = params.get('ruler');
-    const epoch = era === 'overview' ? -1 : /^[0-5]$/.test(era || '') ? Number(era) : -2;
-    const king = /^(?:[1-9]|[12]\d|3[0-4])$/.test(ruler || '') ? Number(ruler) : null;
-    const year = /^\d{3,4}$/.test(params.get('year') || '') ? Number(params.get('year')) : 981;
+    const params = new URLSearchParams(search), dynasty = params.get('lineage');
+    const profile = profiles[dynasty];
+    if (!profile) return null;
+    const era = params.get('era'), ruler = Number(params.get('ruler'));
+    const epoch = era === 'overview' ? -1 : /^\d+$/.test(era || '') && Number(era) < profile.eras ? Number(era) : -2;
+    const king = Number.isInteger(ruler) && ruler >= 1 && ruler <= profile.count ? ruler : null;
+    const rawYear = params.get('year');
+    const year = /^-?\d+$/.test(rawYear || '') ? Number(rawYear) : profile.defaultYear;
     const month = Number(params.get('month'));
-    return { epoch, king, year:year >= 918 && year <= 1392 ? year : 981,
-      month:Number.isInteger(month) && month >= 1 && month <= 12 ? month : 1 };
+    return { ...(dynasty !== 'goryeo' ? {dynasty} : {}), epoch, king,
+      year:year >= profile.start && year <= profile.end ? year : profile.defaultYear,
+      month:Number.isInteger(month) && month >= 1 && month <= 12 ? month : 1,
+      ...(params.get('scope') === 'all' ? {fullDynasty:true} : {}) };
   }
   function shareView(data, requested = {}) {
     requested ??= {};
-    let epoch = [-2,-1,0,1,2,3,4,5].includes(requested.epoch) ? requested.epoch : -2;
+    let epoch = Number.isInteger(requested.epoch) && requested.epoch >= -2 && requested.epoch < data.epochs.length ? requested.epoch : -2;
     const king = data.rulers.find(row => row.id === requested.king);
     if (king && epoch !== -2 && epoch !== king.epoch) epoch = king.epoch;
-    return { epoch, king:king?.id || null };
+    return { epoch, king:king?.id || null, ...(requested.fullDynasty ? {fullDynasty:true} : {}) };
   }
-  function buildShareUrl(href, view = {}, time = {}) {
+  function buildShareUrl(href, view = {}, time = {}, dynasty = 'goryeo') {
+    const profile = profiles[dynasty] || profiles.goryeo;
     const url = new URL(href); url.search = ''; url.hash = '';
-    url.searchParams.set('lineage','goryeo');
+    url.searchParams.set('lineage',profiles[dynasty] ? dynasty : 'goryeo');
     if (view.epoch === -1) url.searchParams.set('era','overview');
-    else if (Number.isInteger(view.epoch) && view.epoch >= 0 && view.epoch <= 5) url.searchParams.set('era',String(view.epoch));
-    if (Number.isInteger(view.king) && view.king >= 1 && view.king <= 34) url.searchParams.set('ruler',String(view.king));
-    if (Number.isInteger(time.year) && time.year >= 918 && time.year <= 1392) {
+    else if (Number.isInteger(view.epoch) && view.epoch >= 0 && view.epoch < profile.eras) url.searchParams.set('era',String(view.epoch));
+    if (Number.isInteger(view.king) && view.king >= 1 && view.king <= profile.count) url.searchParams.set('ruler',String(view.king));
+    if (Number.isInteger(time.year) && time.year >= profile.start && time.year <= profile.end) {
       url.searchParams.set('year',String(time.year));
       if (Number.isInteger(time.month) && time.month >= 1 && time.month <= 12) url.searchParams.set('month',String(time.month));
     }
+    if (view.fullDynasty) url.searchParams.set('scope','all');
     return url.href;
   }
   function destroy(container) {
@@ -108,14 +140,15 @@
     destroy(container);
     const instance = { cancelled:false }; instances.set(container, instance);
     container.classList.add('grl-host');
-    container.textContent = '고려 왕실 가계도를 불러오는 중…';
+    const dynasty = options.dynasty || getDynasty(options.country) || 'goryeo';
+    container.textContent = profiles[dynasty].title + '를 불러오는 중…';
     try {
-      const response = await fetch('/api/royal-lineages/goryeo',{cache:'no-store'});
+      const response = await fetch('/api/royal-lineages/' + dynasty,{cache:'no-store'});
       if (!response.ok) throw Error('가계도 자료를 불러오지 못했습니다.');
       const state = await response.json();
       if (instance.cancelled || instances.get(container) !== instance) return;
       container.innerHTML = TEMPLATE;
-      instance.cleanup = createView(container.querySelector('#goryeo-royal-lineage'), state, options);
+      instance.cleanup = createView(container.querySelector('#goryeo-royal-lineage'), state, {...options,dynasty});
     } catch (error) {
       if (instance.cancelled) return;
       container.replaceChildren();
@@ -165,7 +198,7 @@
     const dialog = document.createElement('dialog'); dialog.className = 'grl-editor';
     dialog.setAttribute('aria-labelledby','grl-editor-title');
     const form = document.createElement('form'); form.className = 'grl-editor-form';
-    const heading = document.createElement('h2'); heading.id = 'grl-editor-title'; heading.textContent = '고려 왕계보 편집';
+    const heading = document.createElement('h2'); heading.id = 'grl-editor-title'; heading.textContent = (profiles[options.dynasty || state.data.dynasty || 'goryeo'].name) + ' 왕계보 편집';
     const targetLabel = document.createElement('label'); targetLabel.textContent = '수정 대상';
     const picker = document.createElement('select'); picker.setAttribute('aria-label','수정 대상');
     for (const [title,type,rows] of [['왕별 정보','ruler',state.data.rulers],['시대별 설명','epoch',state.data.epochs]]) {
@@ -215,7 +248,7 @@
         else if (type === 'lines') input.value = (row[key] || []).join('\n');
         else input.value = row[key] ?? '';
         if (['name','range','label','title','start','end'].includes(key)) input.required = true;
-        if (type === 'number') { input.min = '1'; input.max = '9999'; input.step = '1'; }
+        if (type === 'number') { input.min = ['start','end'].includes(key) && (options.dynasty || state.data.dynasty || 'goryeo') !== 'goryeo' ? '-4000' : '1'; input.max = '9999'; input.step = '1'; }
         if (type === 'url') input.placeholder = 'https://';
         input.addEventListener('input',() => { dirty = true; status.textContent = '수정 중 · 저장 전입니다.'; });
         wrapper.append(input); group.append(wrapper);
@@ -233,7 +266,7 @@
       form.querySelectorAll('input,textarea,select,button').forEach(field => { field.disabled = true; });
       status.textContent = '저장 중…';
       try {
-        const response = await fetch('/api/royal-lineages/goryeo',{method:'PATCH',headers:{'Content-Type':'application/json','Authorization':'Bearer ' + (options.getToken?.() || '')},body:JSON.stringify({type,id:Number(id),values,revision:state.revision})});
+        const response = await fetch('/api/royal-lineages/' + (options.dynasty || state.data.dynasty || 'goryeo'),{method:'PATCH',headers:{'Content-Type':'application/json','Authorization':'Bearer ' + (options.getToken?.() || '')},body:JSON.stringify({type,id:Number(id),values,revision:state.revision})});
         const result = await response.json();
         if (!response.ok) throw Error(result.message || '저장에 실패했습니다. 입력은 유지됩니다.');
         if (disposed) return;
@@ -247,6 +280,9 @@
   const TEMPLATE = "<section id=\"goryeo-royal-lineage\" lang=\"ko\" aria-labelledby=\"grl-title\">\n  <header class=\"grl-header\">\n    <h1 id=\"grl-title\">고려 왕실 가계도</h1>\n    <div class=\"grl-period-scale\" role=\"img\" aria-label=\"918년 고려 건국부터 1392년 공양왕 폐위까지\">\n      <div class=\"grl-scale-track\" aria-hidden=\"true\"></div>\n      <div class=\"grl-scale-ticks text-small tabular-nums\" aria-hidden=\"true\"></div>\n    </div>\n  </header>\n  <nav class=\"viz-row grl-navigation\" aria-label=\"가계도와 시대 선택\"></nav>\n  <section class=\"grl-current\" aria-labelledby=\"grl-chapter\">\n    <header class=\"grl-section-head\">\n      <h2 id=\"grl-chapter\">시대별 흐름</h2>\n      <span class=\"grl-window text-small tabular-nums\"></span>\n    </header>\n    <div class=\"grl-legend text-small\" hidden>\n      <span><span class=\"grl-legend-line\"></span>부자 관계</span>\n      <span><span class=\"grl-legend-line grl-dotted\"></span>사이 세대는 상세에 표시</span>\n      <span><span class=\"grl-legend-line grl-dashed\"></span>공민왕·우왕 부계에 이견</span>\n      <span>위에서 아래로 첫 즉위 순서</span>\n    </div>\n    <div class=\"grl-head text-small\" aria-hidden=\"true\"></div>\n    <div class=\"grl-rows\"></div>\n  </section>\n  <p class=\"sr-only grl-live\" aria-live=\"polite\"></p>\n  <footer class=\"grl-sources text-small\">\n    자료\n    <a href=\"https://docs.google.com/spreadsheets/d/1x7VwStnY1xjlr4-MfWfhsqJVdWJ5zNCDJkwELTsB494/edit\" target=\"_blank\" rel=\"noopener\">고려사 정리 시트</a>\n    <span aria-hidden=\"true\">·</span>\n    <a href=\"https://db.history.go.kr/id/kr\" target=\"_blank\" rel=\"noopener\">《고려사》</a>\n    <span aria-hidden=\"true\">·</span>\n    <a href=\"https://db.history.go.kr/goryeo/itemLevelKrList.do?itemId=kr&amp;parentId=kr_091r_0010_0020&amp;types=r\" target=\"_blank\" rel=\"noopener\">신종 왕자와 후손</a>\n  </footer>\n</section>";
   function createView(root, state, options) {
   const data = state.data;
+  const dynasty = options.dynasty || data.dynasty || 'goryeo';
+  const meta = {...profiles[dynasty],...(data.meta || {})};
+  const phaseRulers = () => scopedRulers(data, options.country);
   let closeEditor = null;
   const rulers = new Map(data.rulers.map(king => [king.id, king]));
   const track = root.querySelector(".grl-scale-track");
@@ -260,10 +296,26 @@
   const current = root.querySelector(".grl-current");
   const live = root.querySelector(".grl-live");
   const svgNS = "http://www.w3.org/2000/svg";
-  const totalYears = 1392 - 918;
   const allRulers = -2;
   const overview = -1;
   let view = shareView(data, options.initialView);
+  if (view.king && !phaseRulers().some(king => king.id === view.king)) view.fullDynasty = true;
+  const displayRulers = () => view.fullDynasty ? data.rulers : phaseRulers();
+  const eraVisible = index => displayRulers().some(king => king.epoch === index);
+  function bounds() {
+    const phase = options.country?.active_country_phase;
+    if (view.fullDynasty || phaseRulers().length === data.rulers.length || !phase) return [meta.start,meta.end];
+    return [Math.max(meta.start,Number(phase.start_year ?? phase.start)), Math.min(meta.end,Number(phase.end_year ?? phase.end) || meta.end)];
+  }
+  root.querySelector('#grl-title').textContent = meta.title;
+  root.querySelector('.grl-period-scale').setAttribute('aria-label',formatYear(meta.start) + '부터 ' + formatYear(meta.end) + '까지');
+  const sourceFooter = root.querySelector('.grl-sources');
+  if (dynasty !== 'goryeo') {
+    const link = make('a','',meta.sourceTitle); link.href = meta.sourceUrl; link.target = '_blank'; link.rel = 'noopener';
+    sourceFooter.replaceChildren(document.createTextNode('자료 · '),link,make('p','',meta.sourceNote));
+  }
+  const dashed = legend.querySelector('.grl-dashed');
+  dashed.parentElement.replaceChildren(dashed,document.createTextNode(dynasty === 'goryeo' ? '공민왕·우왕 부계에 이견' : '사료에 부계 이설이 있음'));
   let frame = 0;
 
   function make(tag, className, value) {
@@ -283,7 +335,7 @@
 
   function changeEpoch(epoch, focus) {
     if (view.epoch !== epoch) {
-      view = { epoch, king: null };
+      view = {...view, epoch, king: null};
       render();
       live.textContent = chapter.textContent;
     }
@@ -293,6 +345,7 @@
   function renderScale() {
     track.replaceChildren();
     for (const [index, epoch] of data.epochs.entries()) {
+      if (!eraVisible(index)) continue;
       const band = make("span", view.epoch === index ? "grl-current-band" : "");
       band.style.flexGrow = String(epoch.end - epoch.start);
       band.style.flexBasis = "0";
@@ -306,7 +359,11 @@
       control("전체 가계도", view.epoch === allRulers, () => changeEpoch(allRulers, true)),
       control("시대별 요약", view.epoch === overview, () => changeEpoch(overview, true))
     );
+    if (phaseRulers().length < data.rulers.length) navigation.append(control('왕조 전체 ' + data.rulers.length + '대',Boolean(view.fullDynasty),() => {
+      view = {...view,epoch:allRulers,king:null,fullDynasty:!view.fullDynasty}; render();
+    }));
     for (const [index, epoch] of data.epochs.entries()) {
+      if (!eraVisible(index)) continue;
       navigation.append(control(epoch.label, view.epoch === index, () => changeEpoch(index, true)));
     }
   }
@@ -345,7 +402,7 @@
   const pageControls = make('div','grl-page-controls');
   const shareStatus = make('p','grl-share-status text-small'); shareStatus.setAttribute('role','status');
   const shareButton = control('🔗',false,async () => {
-    const url = buildShareUrl(window.location.href,view,options.getCurrentTime?.() || options);
+    const url = buildShareUrl(window.location.href,view,options.getCurrentTime?.() || options,dynasty);
     try {
       await navigator.clipboard.writeText(url);
       shareStatus.textContent = '공유 링크를 복사했습니다.';
@@ -364,6 +421,7 @@
 
   function renderOverview() {
     for (const [index, epoch] of data.epochs.entries()) {
+      if (!eraVisible(index)) continue;
       const row = make("article", "grl-row");
       const identity = make("div");
       identity.append(
@@ -400,8 +458,8 @@
       item.append(make("span", "", name));
       ancestry.append(item);
     }
-    if (king.disputed || king.id === 33) {
-      const context = make("li", "grl-person-note", "공민왕과 우왕의 관계는 사료에 이견");
+    if (king.disputed || (dynasty === 'goryeo' && king.id === 33)) {
+      const context = make("li", "grl-person-note", dynasty === 'goryeo' ? "공민왕과 우왕의 관계는 사료에 이견" : '부계 이설: ' + king.father);
       ancestry.append(context);
     }
     panel.append(ancestry);
@@ -414,7 +472,7 @@
     const facts = make("dl", "text-small");
     const items = [
       ["휘", king.given],
-      ["시호", king.posthumous],
+      [dynasty === 'goryeo' ? '시호' : '시호·이칭', king.posthumous],
       ["아버지", king.father],
       ["어머니", king.mother],
       ["주변 국가", king.neighbors],
@@ -436,7 +494,7 @@
     panel.append(facts);
     if (king.reignNote) panel.append(make("p", "grl-variation text-small", king.reignNote));
     if (king.reference) {
-      const link = make("a", "grl-reference text-small", "《고려사》 관련 기록");
+      const link = make("a", "grl-reference text-small", dynasty === 'goryeo' ? '《고려사》 관련 기록' : '시트의 원문 행 보기');
       link.href = king.reference;
       link.target = "_blank";
       link.rel = "noopener";
@@ -473,7 +531,7 @@
     overlay.setAttribute("class", "grl-branches");
     overlay.setAttribute("aria-hidden", "true");
     rows.append(overlay);
-    const displayedKings = compact ? data.rulers : data.rulers.filter(item => item.epoch === era);
+    const displayedKings = compact ? displayRulers() : displayRulers().filter(item => item.epoch === era);
     for (const [index, king] of displayedKings.entries()) {
       if (compact && displayedKings[index - 1]?.epoch !== king.epoch) {
         rows.append(make("h3", "grl-epoch-label", data.epochs[king.epoch].title));
@@ -485,7 +543,7 @@
       const mark = make("span", "grl-anchor");
       mark.dataset.king = String(king.id);
       mark.setAttribute("aria-hidden", "true");
-      const label = king.id === 3 || king.id === 10 ? `${king.name}(${king.hanja})` : king.name;
+      const label = rulerLabel(data, king);
       const button = control(`${king.id}대 ${label}`, view.king === king.id, () => chooseKing(king.id));
       button.dataset.king = String(king.id);
       button.setAttribute("aria-controls", `grl-family-${king.id}`);
@@ -565,24 +623,28 @@
     renderScale();
     renderNavigation();
     chapter.textContent = era?.title ?? (compact ? "가계도와 왕위 계승" : "시대별 흐름");
-    chapterYears.textContent = era ? `${era.start}–${era.end}년` : compact ? "918–1392년 · 34대" : "918–1392년";
+    const [start,end] = bounds();
+    const list = displayRulers();
+    const period = formatYear(start) + '–' + formatYear(end) + '년';
+    chapterYears.textContent = era ? formatYear(era.start) + '–' + formatYear(era.end) + '년' : period + (compact ? ' · ' + (list.length === data.rulers.length ? list.length + '대' : list[0].id + '–' + list.at(-1).id + '대 · ' + list.length + '명') : '');
     current.classList.toggle("grl-compact", compact);
     head.classList.toggle("grl-kings", compact || Boolean(era));
     const labels = compact ? ["왕위 계승", "업적 키워드", "부계 관계"] : [era ? "왕위 계승과 가계" : "시대", "정국 주도 인물", era ? "업적과 주요 사건" : "주요 사건"];
     head.replaceChildren(...labels.map(name => make("span", "", name)));
     legend.hidden = !(compact || era);
-    legend.querySelector(".grl-dotted").parentElement.hidden = !compact && view.epoch !== 0;
-    legend.querySelector(".grl-dashed").parentElement.hidden = !compact && view.epoch !== data.epochs.length - 1;
+    legend.querySelector('.grl-dotted').parentElement.hidden = false;
+    legend.querySelector('.grl-dashed').parentElement.hidden = false;
     rows.replaceChildren();
     if (compact || era) renderReigns(view.epoch);
     else renderOverview();
+    ticks.replaceChildren();
+    const marks = [...new Set([start,...(meta.ticks || []).filter(year => year > start && year < end),end])];
+    for (const year of marks) {
+      const tick = make('span','',formatYear(year));
+      tick.style.left = ((year - start) / Math.max(1,end - start) * 100) + '%'; ticks.append(tick);
+    }
   }
 
-  for (const year of [918, 1000, 1100, 1200, 1300, 1392]) {
-    const tick = make("span", "", year);
-    tick.style.left = `${(year - 918) / totalYears * 100}%`;
-    ticks.append(tick);
-  }
   const observer = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleBranches) : null;
   observer?.observe(rows);
   render();
@@ -591,5 +653,5 @@
   }) : 0;
   return () => { observer?.disconnect(); cancelAnimationFrame(frame); cancelAnimationFrame(focusFrame); closeEditor?.(); };
   }
-  return { mount, destroy, isGoryeo, isGoguryeo, matchKing, ancestry, isCurrentKing, parseEvents, readShareState, shareView, buildShareUrl };
+  return { mount, destroy, isGoryeo, isGoguryeo, getDynasty, scopedRulers, matchKing, ancestry, isCurrentKing, parseEvents, readShareState, shareView, buildShareUrl };
 });

@@ -21153,6 +21153,28 @@ const loadingMessages = [
             document.getElementById('cdp-overview-content').style.display = 'block';
         }
 
+        function _renderKingsPhaseNavigation(cInfo) {
+            const navigation = window.RoyalLineageNavigation;
+            if (!navigation) return;
+            const countryId = String(cInfo._id?.$oid || cInfo._id || '');
+            const raw = (typeof countries !== 'undefined' ? countries : []).find(country =>
+                String(country._id?.$oid || country._id || '') === countryId
+            ) || cInfo;
+            const time = typeof getCurrentYearMonth === 'function' ? getCurrentYearMonth() : {};
+            const onSelect = target => {
+                monthInput.value = target.month;
+                moveTimelineToYear(target.year);
+                const next = getCountryInfoById(countryId, target.year, target.month);
+                if (!next) return;
+                showCountryInfoModal(next, 'kings');
+                const body = panel.querySelector('.cdp-body');
+                if (body) body.scrollTop = 0;
+            };
+            for (const id of ['cdp-kings-phase-nav-top','cdp-kings-phase-nav-bottom']) {
+                navigation.render(document.getElementById(id), cInfo, raw, {time, onSelect});
+            }
+        }
+
         function _renderKings(cInfo, initialView = null) {
             const container = document.getElementById('cdp-kings-list');
             window.GoryeoRoyalLineage?.destroy(container);
@@ -21233,10 +21255,11 @@ const loadingMessages = [
                 }))
                 .sort((a, b) => (a.king.start || 0) - (b.king.start || 0));
 
-            if (window.GoryeoRoyalLineage?.isGoryeo(cInfo)) {
+            const royalDynasty = window.GoryeoRoyalLineage?.getDynasty?.(cInfo) || (window.GoryeoRoyalLineage?.isGoryeo(cInfo) ? 'goryeo' : null);
+            if (royalDynasty) {
                 const current = typeof getCurrentYearMonth === 'function' ? getCurrentYearMonth() : {};
                 window.GoryeoRoyalLineage.mount(container, {
-                    kings:myKings, year:current.year, month:current.month, initialView,
+                    dynasty:royalDynasty, country:cInfo, kings:myKings, year:current.year, month:current.month, initialView,
                     getCurrentTime:() => getCurrentYearMonth(),
                     isAdmin:typeof currentUser !== 'undefined' && ['admin','superuser'].includes(currentUser?.role),
                     getToken:() => localStorage.getItem('token') || sessionStorage.getItem('token') || '',
@@ -22159,6 +22182,7 @@ const loadingMessages = [
 
             // 각 탭 렌더링
             _renderOverview(cInfo);
+            _renderKingsPhaseNavigation(cInfo);
             _renderKings(cInfo, initialKingsView);
             _renderMilitary(cInfo);
             _renderAdmin(cInfo);
@@ -27719,15 +27743,18 @@ kingSelect.addEventListener('change', () => {
             const shared = api?.readShareState(window.location.search);
             if (!shared) return;
             // 통합된 국가 객체에서도 고려 국호가 활성인 시점으로 찾는다.
-            const country = countries.map(item => getEffectiveCountryInfo(item,981,1)).find(item => api.isGoryeo(item));
+            const dynasty = shared.dynasty || 'goryeo';
+            const referenceYear = {goryeo:981,baekje:346,silla:654}[dynasty];
+            const matches = item => api.getDynasty ? api.getDynasty(item) === dynasty : api.isGoryeo(item);
+            const country = countries.map(item => getEffectiveCountryInfo(item,referenceYear,1)).find(matches);
             if (!country) {
-                if (typeof showToast === 'function') showToast('고려 왕계보의 국가 자료를 찾을 수 없습니다.', 'error');
+                if (typeof showToast === 'function') showToast('왕계보의 국가 자료를 찾을 수 없습니다.', 'error');
                 return;
             }
             monthInput.value = shared.month;
             moveTimelineToYear(shared.year);
             const effective = getCountryInfoById(country._id,shared.year,shared.month);
-            showCountryInfoModal(api.isGoryeo(effective) ? effective : country,'kings',shared);
+            showCountryInfoModal(matches(effective) ? effective : country,'kings',shared);
             const panel = document.getElementById('country-detail-panel');
             if (!panel.classList.contains('cdp-fullscreen')) document.getElementById('cdp-fullscreen-btn')?.click();
         }
