@@ -522,7 +522,7 @@
     window.territoryColorSpec = 'country';
 
     function isCountryActiveAt(country, year, month) {
-        if (!country) return false;
+        if (!country || country._countryPhaseMissing) return false;
         const point = yearMonthToTotalMonths(year, month);
         const startYear = Number(country.start);
         const endRaw = country.end;
@@ -586,6 +586,7 @@
     function getMapCountryDisplayName(country, year, month) {
         if (!country) return '';
         const effective = getEffectiveCountryInfo(country, year, month) || country;
+        if (effective._countryPhaseMissing) return '';
         const name = effective.name || country.name || '';
         const hanja = effective.name_zh || effective.name_chi || '';
         return `${name}${hanja ? `(${hanja})` : ''}`;
@@ -2154,7 +2155,7 @@
 
         _renderedCountryIds.forEach(countryId => {
             const country = getCountryInfoById(countryId, year, month);
-            if (!country) return;
+            if (!country || country._countryPhaseMissing) return;
 
             // 민족 필터 적용
             if (selectedEthnicity !== 'all') {
@@ -8880,6 +8881,7 @@ function _buildCountryLookup() {
 
 function getEffectiveCountryInfo(country, year = null, month = null) {
     if (!country) return null;
+    country = country._countryBase || country;
     const mapYear = year ?? (Number.parseInt(document.getElementById('yearInput')?.value, 10) || 0);
     const mapMonth = month ?? (Number.parseInt(document.getElementById('monthInput')?.value, 10) || 1);
     const point = mapYear * 12 + Math.min(12, Math.max(1, mapMonth)) - 1;
@@ -8905,21 +8907,48 @@ function getEffectiveCountryInfo(country, year = null, month = null) {
             Number.parseInt(b.start_year ?? b.start, 10) - Number.parseInt(a.start_year ?? a.start, 10) ||
             (Number.parseInt(b.start_month, 10) || 1) - (Number.parseInt(a.start_month, 10) || 1)
         ))[0];
-    if (!phase) {cache?.set(country,country);return country;}
+    const emptyIdentity = {flag:'',sealText:'',description:'',military:'',administration:'',founding:'',fall:'',ethnicity:'',capital:'',bases:[],name_zh:'',name_chi:''};
+    if (!phase) {
+        const hasDatedHistory = (Array.isArray(country.history) ? country.history : []).some(item => Number.isFinite(Number.parseInt(item.start_year ?? item.start,10)));
+        if (!hasDatedHistory) {cache?.set(country,country);return country;}
+        const missing = {...country,...emptyIdentity,name:'국호 기록 없음',name_ko:'',aliases:[],
+            base_name:country.base_name || country.name,start:null,end:null,start_month:1,end_month:12,
+            active_country_phase:null,_countryPhaseMissing:true,_displayYear:mapYear,_displayMonth:mapMonth,
+            territory_enabled:false,description:`${mapYear < 0 ? 'B.C. ' + Math.abs(mapYear) : mapYear}년 ${mapMonth}월에 해당하는 국호 이력이 등록되지 않았습니다.`};
+        Object.defineProperty(missing,'_countryBase',{value:country});
+        cache?.set(country,missing);return missing;
+    }
+    const startYear = Number.parseInt(phase.start_year ?? phase.start,10);
+    const endRaw = phase.end_year ?? phase.end;
+    const endYear = endRaw == null || endRaw === '' ? null : Number.parseInt(endRaw,10);
+    const baseStartRaw = country.start_year ?? country.start;
+    const baseEndRaw = country.end_year ?? country.end;
+    const baseStart = baseStartRaw == null || baseStartRaw === '' ? -Infinity : Number(baseStartRaw)*12 + (Number(country.start_month)||1)-1;
+    const baseEnd = baseEndRaw == null || baseEndRaw === '' ? Infinity : Number(baseEndRaw)*12 + (Number(country.end_month)||12)-1;
+    const phaseStart = startYear*12 + (Number(phase.start_month)||1)-1;
+    const phaseEnd = endYear === null ? Infinity : endYear*12 + (Number(phase.end_month)||12)-1;
+    // A historical container may span several countries. Root Goryeo details
+    // must not become Joseon/Republic details when that phase has empty fields.
+    const inherited = phaseStart >= baseStart && phaseEnd <= baseEnd ? country : emptyIdentity;
     const result = {
         ...country,
+        ...inherited,
         ...phase,
         _id: country._id,
         base_name: country.name,
         name: phase.name || country.name,
-        name_zh: phase.name_zh || country.name_zh || country.name_chi || '',
+        name_zh: phase.name_zh || inherited.name_zh || inherited.name_chi || '',
+        name_chi: phase.name_chi || inherited.name_chi || '',
+        start:startYear,end:endYear,start_month:Number(phase.start_month)||1,end_month:Number(phase.end_month)||12,
+        _countryPhaseMissing:false,_displayYear:mapYear,_displayMonth:mapMonth,
         color: phase.color || country.color,
-        flag: phase.flag || country.flag,
-        sealText: phase.sealText || country.sealText,
-        description: phase.description || country.description,
+        flag: phase.flag || inherited.flag,
+        sealText: phase.sealText || inherited.sealText,
+        description: phase.description || inherited.description,
         aliases: [...new Set([...(country.aliases || []), ...(phase.aliases || [])])],
         active_country_phase: phase
     };
+    Object.defineProperty(result,'_countryBase',{value:country});
     cache?.set(country,result);
     return result;
 }
@@ -15093,6 +15122,7 @@ const loadingMessages = [
       
       // ℹ️ updateHistoryPanel은 updateTime에서만 호출 (updateUI 단독 호출 시 중복 방지)
       updateKingLabel(year, month);
+      window._refreshCountryDetailsForTime?.(year, month);
     }
 
     function getCurrentYearMonth() {
@@ -20934,6 +20964,7 @@ const loadingMessages = [
         // 공통 개요 저장
         async function _saveOvField(patch) {
             try {
+                if (_currentCInfo?._countryPhaseMissing) throw new Error('이 시기 국호 기록이 없습니다. 국가 편집에서 국호 이력을 먼저 등록하세요.');
                 const token = localStorage.getItem('token') || sessionStorage.getItem('token');
                 const merged = { ..._currentCInfo, ...patch };
                 const res = await fetch(`/api/countries/${encodeURIComponent(_currentCInfo._id || _currentCInfo.name)}`, {
@@ -20987,6 +21018,7 @@ const loadingMessages = [
 
         async function _saveField(field, value) {
             try {
+                if (_currentCInfo?._countryPhaseMissing) throw new Error('이 시기 국호 기록이 없습니다. 국가 편집에서 국호 이력을 먼저 등록하세요.');
                 const token = localStorage.getItem('token') || sessionStorage.getItem('token');
                 const res = await fetch(`/api/countries/${encodeURIComponent(_currentCInfo._id || _currentCInfo.name)}`, {
                     method: 'PUT',
@@ -21074,7 +21106,7 @@ const loadingMessages = [
         };
 
         function _renderOverview(cInfo) {
-            const isAdmin = currentUser && (currentUser.role === 'admin' || currentUser.role === 'superuser');
+            const isAdmin = !cInfo._countryPhaseMissing && currentUser && (currentUser.role === 'admin' || currentUser.role === 'superuser');
 
             // ── 연도 포맷 헬퍼 ──
             const fmtY = (y, m) => {
@@ -21178,6 +21210,10 @@ const loadingMessages = [
         function _renderKings(cInfo, initialView = null) {
             const container = document.getElementById('cdp-kings-list');
             window.GoryeoRoyalLineage?.destroy(container);
+            if (cInfo._countryPhaseMissing) {
+                container.innerHTML = '<div class="cdp-empty">이 연·월에 연결된 국호와 왕 정보가 없습니다.</div>';
+                return;
+            }
 
             // kings 전역 객체: { country_id_string: [{name, start, end, start_month, end_month, summary}, ...] }
             const countryId = String(cInfo._id || '');
@@ -21335,7 +21371,7 @@ const loadingMessages = [
         }
 
         function _renderMilitary(cInfo) {
-            const isAdmin = currentUser && (currentUser.role === 'admin' || currentUser.role === 'superuser');
+            const isAdmin = !cInfo._countryPhaseMissing && currentUser && (currentUser.role === 'admin' || currentUser.role === 'superuser');
             const el = document.getElementById('cdp-military-content');
             const editBtnHtml = isAdmin ? `<button class="cdp-tab-edit-btn" id="cdp-military-edit-btn">✏️ 편집</button>` : '';
             if (cInfo.military) {
@@ -21352,7 +21388,7 @@ const loadingMessages = [
         }
 
         function _renderAdmin(cInfo) {
-            const isAdmin = currentUser && (currentUser.role === 'admin' || currentUser.role === 'superuser');
+            const isAdmin = !cInfo._countryPhaseMissing && currentUser && (currentUser.role === 'admin' || currentUser.role === 'superuser');
             const el = document.getElementById('cdp-admin-content');
             const editBtnHtml = isAdmin ? `<button class="cdp-tab-edit-btn" id="cdp-admin-edit-btn">✏️ 편집</button>` : '';
             if (cInfo.administration) {
@@ -22132,6 +22168,21 @@ const loadingMessages = [
             }
         };
 
+        window._refreshCountryDetailsForTime = (year, month) => {
+            if (!_currentCInfo || !panel.classList.contains('active')) return;
+            // Preserve an open editor instead of discarding its unsaved fields.
+            if (document.querySelector?.('.grl-editor[open]') || Array.from(panel.querySelectorAll?.('.cdp-edit-form') || [])
+                .some(form => ['block','flex','grid'].includes(form.style.display))) return;
+            const id = String(_currentCInfo._id?.$oid || _currentCInfo._id || '');
+            const next = getCountryInfoById(id, year, month);
+            if (!next) return;
+            const key = info => JSON.stringify([info.active_country_phase?._id,info.name,info.start,info.end,
+                info.flag,info.description,info._countryPhaseMissing,info._countryPhaseMissing ? [info._displayYear,info._displayMonth] : null]);
+            if (key(next) === key(_currentCInfo)) return;
+            const tab = panel.querySelector('.cdp-tab.active')?.dataset.tab || 'overview';
+            showCountryInfoModal(next, tab);
+        };
+
         // ── 공개 함수: 패널 열기 ──
         function showCountryInfoModal(cInfo, initialTab = 'overview', initialKingsView = null) {
             if (!cInfo) return;
@@ -22160,14 +22211,17 @@ const loadingMessages = [
             document.getElementById('cdp-flag-wrap').innerHTML = cInfo.flag
                 ? `<img class="cdp-flag-img" src="${cInfo.flag}" alt="">`
                 : `<span class="cdp-flag-seal" style="background:${sealColor};">${sealChar}</span>`;
+            document.getElementById('cdp-flag-wrap').style.display = cInfo._countryPhaseMissing ? 'none' : '';
             document.getElementById('cdp-name').textContent = cInfo.name || '';
             const startStr = cInfo.start != null ? `${cInfo.start < 0 ? 'B.C. ' + Math.abs(cInfo.start) : 'A.D. ' + cInfo.start}` : '?';
             const endStr   = cInfo.end   != null ? `${cInfo.end   < 0 ? 'B.C. ' + Math.abs(cInfo.end)   : 'A.D. ' + cInfo.end}`   : '현재';
-            document.getElementById('cdp-period').textContent = `${startStr} ~ ${endStr}${cInfo.ethnicity ? '  ·  ' + cInfo.ethnicity : ''}`;
+            document.getElementById('cdp-period').textContent = cInfo._countryPhaseMissing
+                ? `${cInfo._displayYear}년 ${cInfo._displayMonth}월 · 국호 기록 없음`
+                : `${startStr} ~ ${endStr}${cInfo.ethnicity ? '  ·  ' + cInfo.ethnicity : ''}`;
             _renderSuzerains(cInfo);
 
             // 편집 버튼 표시/숨김
-            document.getElementById('cdp-edit-btn').style.display = isAdmin ? 'inline-flex' : 'none';
+            document.getElementById('cdp-edit-btn').style.display = isAdmin && !cInfo._countryPhaseMissing ? 'inline-flex' : 'none';
             document.getElementById('cdp-full-edit-btn').style.display = isAdmin ? 'inline-flex' : 'none';
 
             // 요청된 탭으로 초기화 (일반 진입은 개요, 계승 노드 진입은 계승 탭)
@@ -31867,7 +31921,7 @@ kingSelect.addEventListener('change', () => {
                         const country = (typeof getCountryInfoById === 'function')
                             ? getCountryInfoById(countryId, _lYear, _lMonth)
                             : null;
-                        if (!country) return;
+                        if (!country || country._countryPhaseMissing) return;
 
                         let labelLat, labelLng;
                         const capital = _capitalMap.get(countryId);

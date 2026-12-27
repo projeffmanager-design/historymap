@@ -12,6 +12,7 @@
     silla:{name:'신라',title:'신라 왕실 가계도',start:-57,end:935,count:56,eras:6,defaultYear:654}
   };
   function getDynasty(country) {
+    if (country?._countryPhaseMissing) return null;
     if (isGoryeo(country)) return 'goryeo';
     const {names,start,end} = lineageIdentity(country);
     if (names.some(name => ['백제','백제百濟','百濟','십제','십제十濟','十濟','baekje'].includes(name))
@@ -45,6 +46,7 @@
     };
   }
   function isGoryeo(country) {
+    if (country?._countryPhaseMissing) return false;
     const { names, start, end } = lineageIdentity(country);
     // 高麗 is also the name of Goguryeo's 427–668 phase. Only the Wang-era
     // record may mount the 918–1392 reference lineage.
@@ -53,6 +55,7 @@
     return names.some(name => goryeoNames.has(name));
   }
   function isGoguryeo(country) {
+    if (country?._countryPhaseMissing) return false;
     const { names, start, end } = lineageIdentity(country);
     if ((start !== null && start > 668) || (end !== null && end < -37)) return false;
     if (names.some(name => goguryeoNames.has(name))) return true;
