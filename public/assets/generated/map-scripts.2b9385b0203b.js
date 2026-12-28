@@ -4235,13 +4235,18 @@ function getKingByYear(countryReference, year, month) {
         country = countries.find(c => idOf(c) === reference)
             || countries.find(c => c.name === reference)
             || countries.find(c => {
-                if (!isCountryActiveAt(c, year, month)) return false;
-                const phase = getEffectiveCountryInfo(c, year, month)?.active_country_phase;
+                const effective = getEffectiveCountryInfo(c, year, month);
+                if (!isCountryActiveAt(effective, year, month)) return false;
+                const phase = effective.active_country_phase;
                 return phase && (phase.name === reference || phase.name_zh === reference
                     || (phase.aliases || []).includes(reference));
             });
     }
-    if (!country || !isCountryActiveAt(country, year, month)) return null;
+    if (!country) return null;
+    // Merged records can have a later base lifetime (e.g. 901–1392), while
+    // their dated name history contains Goguryeo. Gate on the active phase.
+    const effective = getEffectiveCountryInfo(country, year, month);
+    if (!isCountryActiveAt(effective, year, month)) return null;
     const list = kings[idOf(country)];
     if (!Array.isArray(list)) return null;
     const point = yearMonthToTotalMonths(year, month);
@@ -4265,9 +4270,9 @@ function updateKingLabel(year, month) {
       // 같은 이름의 국가 레코드가 중복되어도 동일 왕이 패널에 두 번 나타나지 않게 한다.
       const renderedKingRows = new Set();
       countries.slice().sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko')).forEach(rawCountry => { // 🚩 [수정] 국가명 가나다순 정렬
-        if (!isCountryActiveAt(rawCountry, year, month)) return;
         const country = getEffectiveCountryInfo(rawCountry, year, month);
-        const king = getKingByYear(rawCountry, year, month);
+        if (!isCountryActiveAt(country, year, month)) return;
+        const king = getKingByYear(country, year, month);
        if (king) { // <-- Now the 'if' statement works because 'king' is defined
             const rowKey = [
                 String(country.name || '').normalize('NFKC').replace(/\s+/g, ''),
@@ -12689,7 +12694,8 @@ const loadingMessages = [
           }
 
           historyWindowModes.forEach(mode => {
-              const button = document.getElementById(`map-history-${mode}-btn`);
+              const buttonId = mode === 'minimized' ? 'minimize' : mode;
+              const button = document.getElementById(`map-history-${buttonId}-btn`);
               if (button) button.setAttribute('aria-pressed', String(requestedMode === mode));
           });
           // 버튼 pointerdown 시점에는 아직 이전 모드이므로, 새 모드를 적용한 뒤
@@ -32308,7 +32314,14 @@ kingSelect.addEventListener('change', () => {
                     const playCtrl = document.getElementById('timeline-play-controls');
                     if (tileGrp && playCtrl) {
                         const tgRect = tileGrp.getBoundingClientRect();
-                        playCtrl.style.right = (window.innerWidth - tgRect.left) + 'px';
+                        const topbarBottom = document.getElementById('top-bar-container')?.getBoundingClientRect().bottom || 46;
+                        const mobileControls = window.innerWidth < 968 || document.body.classList.contains('force-mobile');
+                        const top = Math.ceil(Math.max(mobileControls ? 54 : 46, topbarBottom));
+                        const cameraControls = document.getElementById('ml-nav-ctrl');
+                        for (const control of [tileGrp, playCtrl, cameraControls]) control?.style.setProperty('top', `${top}px`, 'important');
+                        const tileRight = window.innerWidth - tgRect.left;
+                        playCtrl.style.right = (tileRight + 4) + 'px';
+                        if (cameraControls) cameraControls.style.right = (tileRight + playCtrl.getBoundingClientRect().width + 8) + 'px';
                     }
                 };
                 setTimeout(_syncPlayCtrl3d, 400);
@@ -32905,21 +32918,15 @@ kingSelect.addEventListener('change', () => {
                         _navEl.id = 'ml-nav-ctrl';
                         _navEl.style.cssText = 'position:fixed;z-index:2610;display:flex;flex-direction:row;gap:2px;top:var(--topbar-h,46px);right:0;';
                         _navEl.innerHTML = `
-                            <button onclick="window.mlMap3d&&window.mlMap3d.easeTo({pitch:Math.min((window.mlMap3d.getPitch()||0)+10,85)})" title="틸트 올리기" style="width:30px;height:30px;background:rgba(30,20,10,0.82);border:1px solid rgba(180,140,60,0.4);border-radius:4px;color:#f0d080;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">⬆</button>
-                            <button onclick="window.mlMap3d&&window.mlMap3d.easeTo({pitch:Math.max((window.mlMap3d.getPitch()||0)-10,0)})" title="틸트 내리기" style="width:30px;height:30px;background:rgba(30,20,10,0.82);border:1px solid rgba(180,140,60,0.4);border-radius:4px;color:#f0d080;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">⬇</button>
-                            <button onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:(window.mlMap3d.getBearing()||0)-15})" title="왼쪽 회전" style="width:30px;height:30px;background:rgba(30,20,10,0.82);border:1px solid rgba(180,140,60,0.4);border-radius:4px;color:#f0d080;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">↺</button>
-                            <button onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:(window.mlMap3d.getBearing()||0)+15})" title="오른쪽 회전" style="width:30px;height:30px;background:rgba(30,20,10,0.82);border:1px solid rgba(180,140,60,0.4);border-radius:4px;color:#f0d080;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">↻</button>
-                            <button onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:0,pitch:0})" title="북쪽 정렬" style="width:30px;height:30px;background:rgba(30,20,10,0.82);border:1px solid rgba(180,140,60,0.4);border-radius:4px;color:#e74c3c;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-weight:bold;line-height:1;">N</button>
+                            <button type="button" class="map-camera-btn" onclick="window.mlMap3d&&window.mlMap3d.easeTo({pitch:Math.min((window.mlMap3d.getPitch()||0)+10,85)})" title="틸트 올리기" aria-label="틸트 올리기"><svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+                            <button type="button" class="map-camera-btn" onclick="window.mlMap3d&&window.mlMap3d.easeTo({pitch:Math.max((window.mlMap3d.getPitch()||0)-10,0)})" title="틸트 내리기" aria-label="틸트 내리기"><svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></button>
+                            <button type="button" class="map-camera-btn" onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:(window.mlMap3d.getBearing()||0)-15})" title="왼쪽 회전" aria-label="왼쪽 회전"><svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6"/></svg></button>
+                            <button type="button" class="map-camera-btn" onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:(window.mlMap3d.getBearing()||0)+15})" title="오른쪽 회전" aria-label="오른쪽 회전"><svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10a8 8 0 1 0-1 8m0-14v6h-6"/></svg></button>
+                            <button type="button" class="map-camera-btn map-camera-north" onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:0,pitch:0})" title="북쪽 정렬" aria-label="북쪽 정렬"><svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 19V5l10 14V5"/></svg></button>
                         `;
                         document.body.appendChild(_navEl);
-                        // 타일 토글 그룹 + 재생버튼 왼쪽에 붙이기
-                        requestAnimationFrame(() => {
-                            const tg = document.getElementById('map-tile-toggle-group');
-                            const playCtrl = document.getElementById('timeline-play-controls');
-                            const tgW = tg ? (tg.offsetWidth || 0) : 0;
-                            const pcW = playCtrl ? (playCtrl.offsetWidth || 0) : 0;
-                            _navEl.style.right = (tgW + pcW + 4) + 'px';
-                        });
+                        // Use the same measured row layout on first entry and re-entry.
+                        requestAnimationFrame(() => window._syncPlayCtrl3d?.());
                         window._ml3dNavEl = _navEl;
                         window.mlMap3d = mlMap;
                         mlMap.on('style.load', () => window.eclipseLayer?.restoreAfterStyleChange());
@@ -33458,22 +33465,14 @@ kingSelect.addEventListener('change', () => {
                             _navEl2.id = 'ml-nav-ctrl';
                             _navEl2.style.cssText = 'position:fixed;z-index:2610;display:flex;flex-direction:row;gap:2px;top:var(--topbar-h,46px);right:0;';
                             _navEl2.innerHTML = `
-                                <button onclick="window.mlMap3d&&window.mlMap3d.easeTo({pitch:Math.min((window.mlMap3d.getPitch()||0)+10,85)})" title="틸트 올리기" style="width:30px;height:30px;background:rgba(30,20,10,0.82);border:1px solid rgba(180,140,60,0.4);border-radius:4px;color:#f0d080;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">⬆</button>
-                                <button onclick="window.mlMap3d&&window.mlMap3d.easeTo({pitch:Math.max((window.mlMap3d.getPitch()||0)-10,0)})" title="틸트 내리기" style="width:30px;height:30px;background:rgba(30,20,10,0.82);border:1px solid rgba(180,140,60,0.4);border-radius:4px;color:#f0d080;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">⬇</button>
-                                <button onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:(window.mlMap3d.getBearing()||0)-15})" title="왼쪽 회전" style="width:30px;height:30px;background:rgba(30,20,10,0.82);border:1px solid rgba(180,140,60,0.4);border-radius:4px;color:#f0d080;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">↺</button>
-                                <button onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:(window.mlMap3d.getBearing()||0)+15})" title="오른쪽 회전" style="width:30px;height:30px;background:rgba(30,20,10,0.82);border:1px solid rgba(180,140,60,0.4);border-radius:4px;color:#f0d080;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;">↻</button>
-                                <button onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:0,pitch:0})" title="북쪽 정렬" style="width:30px;height:30px;background:rgba(30,20,10,0.82);border:1px solid rgba(180,140,60,0.4);border-radius:4px;color:#e74c3c;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-weight:bold;line-height:1;">N</button>
+                                <button type="button" class="map-camera-btn" onclick="window.mlMap3d&&window.mlMap3d.easeTo({pitch:Math.min((window.mlMap3d.getPitch()||0)+10,85)})" title="틸트 올리기" aria-label="틸트 올리기"><svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+                                <button type="button" class="map-camera-btn" onclick="window.mlMap3d&&window.mlMap3d.easeTo({pitch:Math.max((window.mlMap3d.getPitch()||0)-10,0)})" title="틸트 내리기" aria-label="틸트 내리기"><svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14m-6-6 6 6 6-6"/></svg></button>
+                                <button type="button" class="map-camera-btn" onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:(window.mlMap3d.getBearing()||0)-15})" title="왼쪽 회전" aria-label="왼쪽 회전"><svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 10a8 8 0 1 1 1 8M4 4v6h6"/></svg></button>
+                                <button type="button" class="map-camera-btn" onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:(window.mlMap3d.getBearing()||0)+15})" title="오른쪽 회전" aria-label="오른쪽 회전"><svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 10a8 8 0 1 0-1 8m0-14v6h-6"/></svg></button>
+                                <button type="button" class="map-camera-btn map-camera-north" onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:0,pitch:0})" title="북쪽 정렬" aria-label="북쪽 정렬"><svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 19V5l10 14V5"/></svg></button>
                             `;
                             document.body.appendChild(_navEl2);
-                            requestAnimationFrame(() => {
-                                const tg2 = document.getElementById('map-tile-toggle-group');
-                                const pc2 = document.getElementById('timeline-play-controls');
-                                const tgW2 = tg2 ? (tg2.offsetWidth || 0) : 0;
-                                const pcW2 = pc2 ? (pc2.offsetWidth || 0) : 0;
-                                _navEl2.style.right = (tgW2 + pcW2 + 4) + 'px';
-                                // play-controls 위치도 재계산
-                                if (pc2) pc2.style.right = (tgW2 + (_navEl2.offsetWidth || 160) + 4) + 'px';
-                            });
+                            requestAnimationFrame(() => window._syncPlayCtrl3d?.());
                             window._ml3dNavEl = _navEl2;
                         }
 
@@ -34703,7 +34702,7 @@ kingSelect.addEventListener('change', () => {
                     const rightPx = window.innerWidth - tgRect.left;
                     playCtrl.style.position = 'fixed';
                     playCtrl.style.top      = topPx + 'px';
-                    playCtrl.style.right    = rightPx + 'px';
+                    playCtrl.style.right    = (rightPx + 4) + 'px';
                     playCtrl.style.zIndex   = '2610';
                 });
             }
@@ -34711,6 +34710,16 @@ kingSelect.addEventListener('change', () => {
             requestAnimationFrame(function() { requestAnimationFrame(positionPlayCtrl); });
             window.addEventListener('resize', positionPlayCtrl);
             window._positionPlayCtrl = positionPlayCtrl;
+            if (typeof ResizeObserver === 'function') {
+                const controlSizeObserver = new ResizeObserver(() => {
+                    if (window._is3dMode) window._syncPlayCtrl3d?.();
+                    else positionPlayCtrl();
+                });
+                if (tileToggle) controlSizeObserver.observe(tileToggle);
+                if (playCtrl) controlSizeObserver.observe(playCtrl);
+                const topbar = document.getElementById('top-bar-container');
+                if (topbar) controlSizeObserver.observe(topbar);
+            }
         })();
 
         // 🚩 [수정] 레이어 토글 버튼 이벤트 리스너를 다시 추가합니다.

@@ -42,3 +42,29 @@ test('missing reign start does not display an arbitrary monarch and blank end me
  const c={_id:'a',name:'국가',start:1,end:null},f=fixture(source,[c],[{country_id:'a',kings:[{name:'미상'},{name:'현재 군주',start:200,end:''}]}],300);
  assert.equal(f.context.getKingByYear(c,300,1).name,'현재 군주');assert.match(f.render(),/현재/);assert.ok(!f.render().includes('미상'));
 });
+
+
+test('merged Goguryeo name phases show Go rulers before the base Goryeo start without borrowing Wang rulers',()=>{
+ const goguryeo={_id:'go',name:'고구려(高句麗)',start_year:-37,end_year:426};
+ const earlyGoryeo={_id:'early',name:'고려(高麗)',start_year:427,end_year:668};
+ const wangGoryeo={_id:'wang',name:'고려(高麗)',start_year:918,start_month:7,end_year:1392,end_month:6};
+ const joseon={_id:'joseon',name:'조선(朝鮮)',start_year:1392,start_month:7,end_year:1897,end_month:9};
+ const merged={_id:'merged',name:'고려(高麗)',start:901,end:1392,history:[goguryeo,earlyGoryeo,wangGoryeo,joseon]};
+ const records=[{_id:'jumong',name:'고주몽',start:-37,end:-19},{_id:'damdeok',name:'고담덕',start:391,end:412},{_id:'jangsu',name:'고거련',start:412,end:491},{_id:'bojang',name:'고장',start:642,end:668},{_id:'taejo',name:'왕건',start:918,start_month:7,end:943},{_id:'seongjong',name:'왕치',start:981,end:997},{_id:'joseon-king',name:'조선 군주',start:1392,start_month:7,end:1400}];
+ const f=fixture(source,[merged],[{country_id:'merged',kings:records}],400);
+ for(const [year,month,id,name] of [[-37,1,'jumong','고구려'],[400,1,'damdeok','고구려'],[426,12,'jangsu','고구려'],[427,1,'jangsu','고려'],[668,12,'bojang','고려'],[918,7,'taejo','고려'],[981,1,'seongjong','고려'],[1392,7,'joseon-king','조선']]){
+  assert.equal(f.context.getKingByYear(merged,year,month)?._id,id);
+  assert.equal(f.context.getKingByYear('merged',year,month)?._id,id);
+  const html=f.render(year,month);assert.match(html,new RegExp(name));assert.equal((html.match(/class="king-item"/g)||[]).length,1);
+  const expected=records.find(k=>k._id===id);assert.ok(html.includes(expected.name));
+  if(year<900)assert.ok(!html.includes('왕건')&&!html.includes('왕치'));
+ }
+ assert.equal(f.context.getKingByYear('고구려(高句麗)',400,1)._id,'damdeok');
+ assert.equal(f.context.getKingByYear('고려(高麗)',500,1),null);
+});
+
+test('a dated gap never falls back to an old king even when a malformed reign spans the gap',()=>{
+ const merged={_id:'merged',name:'고려(高麗)',start:901,end:1392,history:[{name:'고구려',start_year:-37,end_year:668},{name:'고려',start_year:918,start_month:7,end_year:1392,end_month:6},{name:'대한민국',start_year:1919,start_month:4}]};
+ const f=fixture(source,[merged],[{country_id:'merged',kings:[{name:'기간이 잘못된 왕',start:600,end:''}]}]);
+ for(const [year,month] of [[669,1],[918,6],[1919,3]]){assert.equal(f.context.getKingByYear(merged,year,month),null);assert.equal(f.render(year,month),'해당 연도 왕 정보 없음');}
+});
