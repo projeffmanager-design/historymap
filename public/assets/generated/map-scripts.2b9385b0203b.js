@@ -1635,22 +1635,27 @@
     // 🚩 [안전 폴백] 타일 전환 이벤트 위임 — switchTileLayer가 등록된 후 이미 처리하므로 비활성화
     // (아래 switchTileLayer에서 document.querySelectorAll('.map-tile-btn[data-tile]')으로 등록함)
 
-    // 🚩 [추가] 지도 우측 상단에 축척 컨트롤 (타일 토글 바로 하단)
-    L.control.scale({ imperial: false, position: 'topright' }).addTo(map); // 미터법(metric)만 표시
+    const mapReadout = document.createElement('div');
+    mapReadout.className = 'map-position-readout';
+    const centerCoordinates = document.createElement('span');
+    centerCoordinates.className = 'map-center-coordinates';
+    centerCoordinates.title = '지도 중심 좌표';
+    mapReadout.appendChild(centerCoordinates);
+    document.body.appendChild(mapReadout);
 
-    // 지도 스타일/데이터 LOD를 조정할 때 바로 확인할 수 있는 실시간 줌 레벨.
-    const zoomLevelControl = document.createElement('div');
-    zoomLevelControl.className = 'map-zoom-level-control';
-    zoomLevelControl.setAttribute('aria-live', 'polite');
-    document.body.appendChild(zoomLevelControl);
-    const updateZoomLevelControl = (explicitZoom) => {
-        const zoom = Number.isFinite(explicitZoom) ? explicitZoom : map.getZoom();
-        zoomLevelControl.textContent = `Z ${zoom.toFixed(1)}`;
-    };
-    // 순수 MapLibre 모드에서도 동일한 표시기를 갱신할 수 있게 노출한다.
-    window._setMapZoomLevel = updateZoomLevelControl;
-    updateZoomLevelControl();
-    map.on('zoom zoomend', () => updateZoomLevelControl());
+    const leafletDistanceScale = L.control.scale({ imperial: false, maxWidth: 96 }).addTo(map);
+    mapReadout.appendChild(leafletDistanceScale.getContainer());
+
+    function updateMapReadout() {
+        const activeMap = window._is3dMode && window.mlMap3d ? window.mlMap3d : map;
+        const {lat, lng} = activeMap.getCenter().wrap();
+        const latitude = `${Math.abs(lat).toFixed(4)}°${lat < 0 ? 'S' : 'N'}`;
+        const longitude = `${Math.abs(lng).toFixed(4)}°${lng < 0 ? 'W' : 'E'}`;
+        const text = `${latitude} · ${longitude}`;
+        if (centerCoordinates.textContent !== text) centerCoordinates.textContent = text;
+    }
+    map.on('move', updateMapReadout);
+    updateMapReadout();
 
     // 🚩 [수정] 그리기 레이어를 위한 전용 Pane 생성
     // zIndex를 낮게 설정하여 마커 등 다른 오브젝트 선택을 방해하지 않도록 합니다.
@@ -2404,7 +2409,7 @@
             // 계산될 수 있으므로, 열기 직전에 body 직속으로 이동한다.
             if (box.parentElement !== document.body) document.body.appendChild(box);
             const topbarBottom = document.getElementById('top-bar-container')?.getBoundingClientRect().bottom || 54;
-            const controlsBottom = document.getElementById('timeline-play-controls')?.getBoundingClientRect().bottom || topbarBottom;
+            const controlsBottom = document.getElementById('map-tile-toggle-group')?.getBoundingClientRect().bottom || topbarBottom;
             const panelTop = Math.max(topbarBottom, controlsBottom, 88) + 4;
             box.style.setProperty('position', 'fixed', 'important');
             box.style.setProperty('top', `${panelTop}px`, 'important');
@@ -2714,7 +2719,9 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
         if(editMarker && Number.isFinite(Number(data.fields?.castleLat)) && Number.isFinite(Number(data.fields?.castleLng)))
             editMarker.setLatLng([Number(data.fields.castleLat),Number(data.fields.castleLng)]);
     }
+    let markerTransferBaseline;
     function beginMarkerDraft(castle) {
+        markerTransferBaseline = JSON.stringify(captureMarkerDraft());
         const original=castle||(castles||[]).find(row=>String(row._id)===String(editingCastleKey));
         if(original)window.MapEditHistory?.attach('marker',original,addCastleForm);
         return window.localEditDrafts?.begin({kind:'marker',id:editingCastleKey || 'new',title:'마커 · '+(castle?.name || document.getElementById('castleName').value || '새 마커'),
@@ -4357,21 +4364,17 @@ function updateKingLabel(year, month) {
         popup._lastSummary = summary;
         popup.textContent = summary;
         popup.classList.add('visible');
-        // 클릭 위치 기준으로 위치 계산
-        const x = e.clientX;
-        const y = e.clientY;
-        popup.style.left = (x + 12) + 'px';
-        popup.style.top  = (y - 8) + 'px';
-        // 화면 오른쪽 밖으로 넘어가지 않게 보정
-        requestAnimationFrame(() => {
-            const rect = popup.getBoundingClientRect();
-            if (rect.right > window.innerWidth - 8) {
-                popup.style.left = (x - rect.width - 12) + 'px';
-            }
-            if (rect.bottom > window.innerHeight - 8) {
-                popup.style.top = (y - rect.height + 8) + 'px';
-            }
-        });
+        const gap = 8;
+        const { width, height } = popup.getBoundingClientRect();
+        const anchor = e.currentTarget.getBoundingClientRect();
+        const topbarBottom = document.getElementById('top-bar-container')?.getBoundingClientRect().bottom || 0;
+        const rightOfBadge = anchor.right + gap;
+        const left = rightOfBadge + width <= window.innerWidth - gap
+            ? rightOfBadge
+            : anchor.left - width - gap;
+        const maxTop = Math.max(gap, window.innerHeight - height - gap);
+        popup.style.left = `${Math.max(gap, Math.min(left, window.innerWidth - width - gap))}px`;
+        popup.style.top = `${Math.min(maxTop, Math.max(topbarBottom + gap, anchor.top))}px`;
     };
     // 다른 곳 클릭 시 팝업 닫기
     document.addEventListener('click', function(e) {
@@ -5963,7 +5966,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
         getActiveHistoryInfo._frameMemo={month:yearMonthToTotalMonths(year,month),values:new WeakMap()};
         try {
         // 일식 오버레이는 영토/도시 데이터 유무와 무관하게 현재 연·월을 따라간다.
-        window.eclipseLayer?.update(year, month);
+        if (!cacheOnly) window.eclipseLayer?.update(year, month);
         // � 줌 애니메이션 중에는 territory 재렌더 차단 (zoomend에서 1회 렌더)
         if (window._isZooming) return;
 
@@ -9469,6 +9472,7 @@ function invalidateCountryLookupCache() {
         panel.style.setProperty('display', visible ? 'flex' : 'none', 'important');
         panel.style.pointerEvents = visible ? 'auto' : 'none';
         document.body.classList.toggle('history-panel-open', visible && mobile);
+        document.getElementById('history-record-topbar-btn')?.setAttribute('aria-expanded', String(visible));
         // 축소형 플로팅 버튼은 사용하지 않으므로 켤 때는 항상 전체 패널로 연다.
         if (visible) panel.classList.add('expanded');
         if (!visible && mobile) panel.classList.remove('expanded');
@@ -9522,7 +9526,7 @@ function invalidateCountryLookupCache() {
         window._appTopPanel = panel;
         const mobile = document.body.classList.contains('force-mobile') || window.innerWidth <= 967 || window.innerHeight > window.innerWidth;
         if (mobile && options.keepTimeControls !== false) {
-            ['timeline-play-controls', 'map-tile-toggle-group', 'timeline-control', 'timeline-container'].forEach(id => {
+            ['map-tile-toggle-group', 'timeline-control', 'timeline-container'].forEach(id => {
                 document.getElementById(id)?.style.setProperty('z-index', String(appPanelStackOrder + behind.length + 3), 'important');
             });
         }
@@ -13840,6 +13844,41 @@ const loadingMessages = [
         }
     }
 
+    const koreaTimelineEras = [
+        { year: -3899, label: '배달' },
+        { year: -2707, label: '치우천왕' },
+        { year: -2333, label: '고조선:삼한' },
+        { year: -1393, label: '고조선:삼조선' },
+        { year:  -524, label: '대부여' },
+        { year:   -18, label: '삼국' },
+        { year:   698, label: '남북국' },
+        { year:   918, label: '고려' },
+        { year:  1393, label: '조선' },
+        { year:  1946, label: '대한민국' },
+    ];
+
+    const chinaTimelineEras = [
+        { year: -2070, label: '고대 왕조' },
+        { year: -770, label: '춘추전국' },
+        { year: -221, label: '진·한' },
+        { year: 220, label: '위진남북조' },
+        { year: 581, label: '수', tick: '수·당' },
+        { year: 618, label: '당', tick: false },
+        { year: 907, label: '오대십국' },
+        { year: 960, label: '송', tick: '송·원' },
+        { year: 1271, label: '원', tick: false },
+        { year: 1368, label: '명', tick: '명·청' },
+        { year: 1644, label: '청', tick: false },
+        { year: 1912, label: '현대 중국' },
+    ];
+
+    function timelineEraAt(eras, year) {
+        for (let index = eras.length - 1; index >= 0; index--) {
+            if (year >= eras[index].year) return eras[index].label;
+        }
+        return '—';
+    }
+
       updateCountrySelect();
       populateKingCountrySelect(); // 🚩 [수정] 함수 이름 변경에 따른 호출 수정
       populateCitySelectForEdit(); // 🚩 [추가] 도시/성 선택 드롭다운 채우기
@@ -13871,45 +13910,71 @@ const loadingMessages = [
     var collapsedTimelineEthnicities = new Set();
 
         // 🚩 [추가] 슬라이더 눈금을 동적으로 생성하는 함수
+    // 기원전 500년부터는 같은 간격을 유지하고, 서기 시작점을 트랙의 1/3에 배치한다.
+    function timelineRailScale() {
+        const min = Number(combinedSlider.min);
+        const max = Number(combinedSlider.max);
+        const breakpoint = yearMonthToTotalMonths(-500, 1);
+        const commonSlope = (2 / 3) / max;
+        const split = 1 / 3 + breakpoint * commonSlope;
+
+        return {
+            toPosition(months) {
+                return months < breakpoint
+                    ? (months - min) / (breakpoint - min) * split
+                    : 1 / 3 + months * commonSlope;
+            },
+            toMonths(position) {
+                const clamped = Math.min(1, Math.max(0, position));
+                const months = clamped < split
+                    ? min + clamped / split * (breakpoint - min)
+                    : (clamped - 1 / 3) / commonSlope;
+                return Math.round(months);
+            }
+        };
+    }
+
+    function updateTimelineRail(year, month) {
+        const rail = document.getElementById('timeline-rail');
+        if (!rail) return;
+        const months = yearMonthToTotalMonths(year, month);
+        const position = timelineRailScale().toPosition(months);
+        rail.style.setProperty('--timeline-progress', `${Math.min(1, Math.max(0, position)) * 100}%`);
+        const yearText = year < 0 ? `기원전 ${Math.abs(year)}년` : `서기 ${year}년`;
+        combinedSlider.setAttribute('aria-valuetext', `${yearText} ${month}월`);
+    }
+
     function createSliderTicks() {
         // ── 1. 슬라이더 위 독립 눈금 바 (항상 표시) ──────────────────────────────
         const ticksBar = document.getElementById('slider-ticks-bar');
         if (ticksBar) {
             ticksBar.innerHTML = '';
-            const sliderMin = parseInt(combinedSlider.min);   // -48000
-            const sliderMax = parseInt(combinedSlider.max);   //  24359
-            const totalRange = sliderMax - sliderMin;
+            const sliderMin = Number(combinedSlider.min);
+            const sliderMax = Number(combinedSlider.max);
+            const scale = timelineRailScale();
+            const ticks = [-4000, -3000, -2000, -1000, -500, -250, 0];
+            for (let year = 100; yearMonthToTotalMonths(year, 1) <= sliderMax; year += 100) ticks.push(year);
 
-            // 전체 연도 범위를 커버하는 눈금 간격 결정
-            // major: 500년, minor: 100년
-            const MAJOR = 500, MINOR = 100;
-
-            // 눈금을 찍을 연도 목록 (major 기준으로 시작, minor 포함)
-            const startYear = Math.ceil(-4000 / MINOR) * MINOR;
-            const endYear   = Math.floor(2500  / MINOR) * MINOR;
-
-            for (let y = startYear; y <= endYear; y += MINOR) {
-                const tm = yearMonthToTotalMonths(y, 1);
-                if (tm < sliderMin || tm > sliderMax) continue;
-                const pct = ((tm - sliderMin) / totalRange) * 100;
-                const isMajor = (y % MAJOR === 0);
-
+            for (const year of ticks) {
+                const months = year === 0 ? 0 : yearMonthToTotalMonths(year, 1);
+                if (months < sliderMin || months > sliderMax) continue;
                 const tick = document.createElement('div');
                 tick.className = 'slider-tick';
-                tick.style.left = pct + '%';
-
-                if (isMajor) {
-                    const lbl = document.createElement('div');
-                    lbl.className = 'slider-tick-label major';
-                    lbl.textContent = y < 0 ? `${Math.abs(y)}BC` : `${y}`;
-                    tick.appendChild(lbl);
+                tick.style.left = `${scale.toPosition(months) * 100}%`;
+                if ([-4000, -500, 0].includes(year) || (year > 0 && year % 500 === 0)) {
+                    tick.classList.add('slider-tick-milestone');
                 }
 
+                const major = year < 0 || year % 200 === 0 || year % 500 === 0;
                 const line = document.createElement('div');
-                line.className = 'slider-tick-line' + (isMajor ? ' major' : '');
-                line.style.height = isMajor ? '10px' : '6px';
-
+                line.className = 'slider-tick-line' + (major ? ' major' : '');
                 tick.appendChild(line);
+                if (major) {
+                    const label = document.createElement('div');
+                    label.className = 'slider-tick-label';
+                    label.textContent = String(year);
+                    tick.appendChild(label);
+                }
                 ticksBar.appendChild(tick);
             }
 
@@ -13919,35 +13984,10 @@ const loadingMessages = [
             const koreaBar = document.getElementById('slider-korea-bar');
             if (koreaBar) koreaBar.innerHTML = '';
 
-            const koreaMarkers = [
-                { year: -3899, label: '배달' },
-                { year: -2707, label: '치우천왕' },
-                { year: -2333, label: '고조선:삼한' },
-                { year: -1393, label: '고조선:삼조선' },
-                { year:  -524, label: '대부여' },
-                { year:   -18, label: '삼국' },
-                { year:   698, label: '남북국' },
-                { year:   918, label: '고려' },
-                { year:  1393, label: '조선' },
-                { year:  1946, label: '대한민국' },
-            ];
-
-            const chinaMarkers = [
-                { year: -2070, label: '고대 왕조'  },  // 하·상·주
-                { year:  -770, label: '춘추전국'   },  // 주(周) 동천
-                { year:  -221, label: '진·한'      },  // 진(秦) 통일
-                { year:   220, label: '위진남북조'  },  // 후한 멸망
-                { year:   581, label: '수·당'      },  // 수(隋) 재통일
-                { year:   907, label: '오대십국'   },  // 당(唐) 멸망
-                { year:   960, label: '송·원'      },  // 송(宋) 건국
-                { year:  1368, label: '명·청'      },  // 명(明) 건국
-                { year:  1912, label: '현대 중국'  },  // 청(淸) 멸망
-            ];
-
             const makeMarker = (y, label, type, parentEl) => {
                 const tm = yearMonthToTotalMonths(y, 1);
                 if (tm < sliderMin || tm > sliderMax) return;
-                const pct = ((tm - sliderMin) / totalRange) * 100;
+                const pct = scale.toPosition(tm) * 100;
 
                 const marker = document.createElement('div');
                 marker.className = 'era-marker ' + type;
@@ -13979,10 +14019,12 @@ const loadingMessages = [
 
             // 한국사 마커 → koreaBar
             if (koreaBar) {
-                koreaMarkers.forEach(({ year: y, label }) => makeMarker(y, label, 'korea', koreaBar));
+                koreaTimelineEras.forEach(({ year: y, label }) => makeMarker(y, label, 'korea', koreaBar));
             }
             // 중국사 마커 → ticksBar (눈금 아래에 함께)
-            chinaMarkers.forEach(({ year: y, label }) => makeMarker(y, label, 'china', ticksBar));
+            chinaTimelineEras.forEach(({ year: y, label, tick }) => {
+                if (tick !== false) makeMarker(y, tick || label, 'china', ticksBar);
+            });
         }
 
         // ── 2. timeline-content 안 눈금 (연대표 활성화 시에만) ────────────────────
@@ -15080,14 +15122,19 @@ const loadingMessages = [
     function updateUI(year, month) {
       // 🚩 [수정] B.C./A.D. 형식으로 변경하고 자릿수 고정
       const era = year < 1 ? 'B.C.' : 'A.D.';
-      const yearNum = year < 1 ? Math.abs(year - 1) : year;
+      const yearNum = Math.abs(year);
       const yearStr = String(yearNum).padStart(4, '0'); // 4자리 고정 (0001, 0400, 2024 등)
       const monthStr = String(month).padStart(2, '0'); // 2자리 고정 (01, 12 등)
       const ganjiText = getGanji(year, month);
+      updateTimelineRail(year, month);
       const timelineJumpCurrent = document.getElementById('timelineJumpCurrent');
       if (timelineJumpCurrent && document.activeElement !== timelineJumpCurrent) {
           timelineJumpCurrent.value = `${era} ${yearNum}`;
       }
+      const koreaEra = document.getElementById('timelineKoreaEra');
+      const chinaEra = document.getElementById('timelineChinaEra');
+      if (koreaEra) koreaEra.textContent = timelineEraAt(koreaTimelineEras, year);
+      if (chinaEra) chinaEra.textContent = timelineEraAt(chinaTimelineEras, year);
       const timelineJumpMonthLabel = document.getElementById('timelineJumpMonthLabel');
       if (timelineJumpMonthLabel) {
           timelineJumpMonthLabel.textContent = `${month}월·${ganjiText}`;
@@ -15129,6 +15176,7 @@ const loadingMessages = [
       // ℹ️ updateHistoryPanel은 updateTime에서만 호출 (updateUI 단독 호출 시 중복 방지)
       updateKingLabel(year, month);
       window._refreshCountryDetailsForTime?.(year, month);
+      window.yearDetailPanel?.refresh();
     }
 
     function getCurrentYearMonth() {
@@ -15139,6 +15187,7 @@ const loadingMessages = [
 
     function moveTimelineToYear(targetYear) {
         if (!Number.isFinite(targetYear)) return;
+        if (playInterval) stopPlayback();
         const month = Math.min(12, Math.max(1, parseInt(monthInput.value) || 1));
         const totalMonths = yearMonthToTotalMonths(targetYear, month);
         const sliderMin = parseInt(combinedSlider.min, 10);
@@ -15153,6 +15202,7 @@ const loadingMessages = [
     }
 
     function moveTimelineByMonths(delta) {
+        if (playInterval) stopPlayback();
         const currentYear = parseInt(yearInput.value, 10) || 0;
         const currentMonth = Math.min(12, Math.max(1, parseInt(monthInput.value, 10) || 1));
         const targetTotal = yearMonthToTotalMonths(currentYear, currentMonth) + delta;
@@ -15171,7 +15221,7 @@ const loadingMessages = [
         button.addEventListener('click', (event) => {
             event.stopPropagation();
             const delta = parseInt(button.dataset.yearDelta, 10) || 0;
-            moveTimelineToYear((parseInt(yearInput.value, 10) || 0) + delta);
+            moveTimelineByMonths(delta * 12);
         });
     });
 
@@ -15187,7 +15237,7 @@ const loadingMessages = [
         const restoreTimelineYearInput = () => {
             const currentYear = parseInt(yearInput.value, 10) || 0;
             timelineJumpCurrent.value = currentYear < 1
-                ? `B.C. ${Math.abs(currentYear - 1)}`
+                ? `B.C. ${Math.abs(currentYear)}`
                 : `A.D. ${currentYear}`;
         };
         const commitTimelineYearInput = () => {
@@ -15195,22 +15245,17 @@ const loadingMessages = [
             const bcMatch = value.match(/^(?:B\.?C\.?)\s*(\d+)$/i);
             const adMatch = value.match(/^(?:A\.?D\.?)\s*(\d+)$/i);
             let targetYear;
-            if (bcMatch) targetYear = 1 - parseInt(bcMatch[1], 10);
+            if (bcMatch) targetYear = -parseInt(bcMatch[1], 10);
             else if (adMatch) targetYear = parseInt(adMatch[1], 10);
-            else if (/^-?\d+$/.test(value)) {
-                const numericYear = parseInt(value, 10);
-                // 직접 입력의 음수는 역사 표기 그대로 해석: -54 = B.C. 54.
-                // 내부 연도 체계는 0 = B.C. 1이므로 1을 더해 변환한다.
-                targetYear = numericYear < 0 ? numericYear + 1 : numericYear;
-            }
-            if (!Number.isFinite(targetYear)) {
+            else if (/^-?\d+$/.test(value)) targetYear = parseInt(value, 10);
+            if (!Number.isSafeInteger(targetYear) || targetYear === 0) {
                 timelineJumpCurrent.setCustomValidity('A.D. 391 또는 B.C. 108 형식으로 입력해주세요.');
                 timelineJumpCurrent.reportValidity();
                 restoreTimelineYearInput();
                 return false;
             }
             timelineJumpCurrent.setCustomValidity('');
-            moveTimelineToYear(targetYear);
+            if (targetYear !== Number(yearInput.value)) moveTimelineToYear(targetYear);
             restoreTimelineYearInput();
             return true;
         };
@@ -15220,8 +15265,7 @@ const loadingMessages = [
             event.preventDefault();
             event.stopPropagation();
             const direction = event.deltaY < 0 ? 1 : -1;
-            const currentYear = parseInt(yearInput.value, 10) || 0;
-            moveTimelineToYear(currentYear + direction);
+            moveTimelineByMonths(direction * 12);
             restoreTimelineYearInput();
             timelineJumpCurrent.select();
         }, { passive: false });
@@ -15518,6 +15562,75 @@ const loadingMessages = [
         const targetMonth = Math.min(12, Math.max(1, Number.parseInt(month, 10) || 1));
         if (Number.isFinite(targetYear)) updateTime(targetYear, targetMonth);
     };
+    let yearDetailEventsRequest;
+    window.mapYearDetailData = {
+        readTime: getCurrentYearMonth,
+        canStep(delta) {
+            const target = Number(combinedSlider.value) + delta * 12;
+            return target >= Number(combinedSlider.min) && target <= Number(combinedSlider.max);
+        },
+        step(delta) {
+            if (this.canStep(delta)) moveTimelineByMonths(delta * 12);
+        },
+        async allEvents() {
+            if (!events.length && !yearDetailEventsRequest) {
+                yearDetailEventsRequest = fetch('/api/events').then(response => {
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    return response.json();
+                }).catch(error => {
+                    yearDetailEventsRequest = null;
+                    throw error;
+                });
+            }
+            return events.length ? events : await yearDetailEventsRequest;
+        },
+        async events(year) {
+            const entries = await this.allEvents();
+            return entries.filter(event => Number(event.year) === year);
+        },
+        countries(year, month) {
+            return countries.flatMap(raw => {
+                const country = getEffectiveCountryInfo(raw, year, month);
+                if (!isCountryActiveAt(country, year, month) || !country.name) return [];
+                const king = getKingByYear(country, year, month);
+                const rulers = king?.name_ko || king?.name;
+                const masters = getActiveCountrySuzerains(country, year, month);
+                const reignStart = Number(king?.start ?? king?.start_year) === year;
+                const phaseStart = Number(country.start) === year;
+                const phaseEnd = country.end != null && Number(country.end) === year;
+                const context = [
+                    phaseStart && '국가·국호 이력 시작',
+                    phaseEnd && '국가·국호 이력 종료',
+                    rulers && `${rulers} ${reignStart ? '즉위 연도' : '재위'}`,
+                    country.capital && typeof country.capital === 'string' && `수도 ${country.capital}`,
+                    masters.length > 0 && `종주국 ${masters.map(master => master.name).join('·')}`
+                ].filter(Boolean).join(' · ');
+                return [{
+                    id: country._id?.$oid || country._id || country.id,
+                    name: country.name,
+                    color: country.color,
+                    context,
+                    priority: Number(phaseStart || phaseEnd || reignStart)
+                }];
+            }).sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name, 'ko'));
+        },
+        openCountry(id) {
+            const country = getCountryInfoById(id);
+            if (country) window.showCountryInfoModal?.(country);
+        },
+        openEvent(year, month, event) {
+            if (month) window.goToHistoricalTime(year, month);
+            if (event.lat == null || event.lng == null || event.lat === '' || event.lng === '') return;
+            const lat = Number(event.lat), lng = Number(event.lng);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
+            if (window._is3dMode && window.mlMap3d) {
+                window.mlMap3d.easeTo({ center:[lng, lat], zoom:Math.max(window.mlMap3d.getZoom(), 6) });
+            } else {
+                map.setView([lat, lng], Math.max(map.getZoom(), 6));
+            }
+        }
+    };
+
     window.refreshHistoryPanelForYear = function(year) {
         const targetYear = Number.parseInt(year, 10);
         if (!Number.isFinite(targetYear)) return;
@@ -15570,86 +15683,44 @@ const loadingMessages = [
     // 🚩 [핵심 수정] 재생 제어 로직: BC/AD 전환 및 월 표시 문제 해결
     let playInterval = null;
 
-    // === [playback] 사이클 속도 상태 머신 ===
-    // 0=정지, 1=월/틱, 2=년/틱, 3=10년/틱, 4=▶▶▶▶ (100년)
-    let playbackMode = 0;
-    const PLAYBACK_TICK_MS = 200; // 틱 간격 (ms) — 모든 속도 공통
-    const PLAYBACK_STEP_MONTHS = { 1: 1, 2: 12, 3: 120 };
-    const PLAYBACK_LABELS = { 0: '▶', 1: '▶▶', 2: '▶▶▶', 3: '▶▶▶▶' };
-    const PLAYBACK_TITLES = { 0: '정지', 1: '재생 (월)', 2: '재생 (년)', 3: '재생 (10년)' };
+    const PLAYBACK_TICK_MS = 200;
 
-    function updatePlaybackButtonLabel() {
-        playBtn.textContent = PLAYBACK_LABELS[playbackMode];
-        playBtn.title = PLAYBACK_TITLES[playbackMode];
-        const tPB = document.getElementById('timelinePlayBtn');
-        if (tPB) {
-            tPB.textContent = PLAYBACK_LABELS[playbackMode];
-            tPB.title = PLAYBACK_TITLES[playbackMode];
-        }
-        // [playback flicker fix] body에 현재 속도 모드 기록
-        document.body.dataset.playbackMode = String(playbackMode);
+    function updatePlaybackControls(playing) {
+        playBtn.textContent = playing ? '⏸' : '▶';
+        playBtn.title = playing ? '일시정지' : '자동재생';
+        const timelinePlay = document.getElementById('timelinePlayBtn');
+        timelinePlay.textContent = playBtn.textContent;
+        timelinePlay.title = playBtn.title;
+        timelinePlay.setAttribute('aria-label', playBtn.title);
+        timelinePlay.classList.toggle('active', playing);
+        document.body.dataset.playbackMode = playing ? document.getElementById('timelinePlaybackSpeed').value : '0';
     }
 
     function startPlayback() {
-        if (playInterval) return;
-
-        // 재생 시작 — 팝업 억제 플래그 설정
+        const limit = Number(combinedSlider.max);
+        if (playInterval || Number(combinedSlider.value) >= limit) return;
+        const speed = document.getElementById('timelinePlaybackSpeed');
         window.isPlaying = true;
         document.body.classList.add('playback-mode');
         if (typeof map !== 'undefined') map.closePopup();
-        updatePlaybackButtonLabel();
+        updatePlaybackControls(true);
 
-        // 상단 재생 컨트롤 — 재생 중 표시
-        const tPlayBtn  = document.getElementById('timelinePlayBtn');
-        const tPauseBtn = document.getElementById('timelinePauseBtn');
-        if (tPlayBtn)  { tPlayBtn.classList.add('active'); tPlayBtn.style.opacity = '1'; }
-        if (tPauseBtn) { tPauseBtn.classList.remove('active'); tPauseBtn.style.opacity = '0.4'; tPauseBtn.style.color = ''; }
-        updatePlaybackButtonLabel();
-
-        // 3D 모드에서는 마커 재빌드 비용이 있으므로 tick 간격을 넉넉하게 설정
-        const tickMs = (window._is3dMode ? Math.max(PLAYBACK_TICK_MS, 350) : PLAYBACK_TICK_MS);
+        const tickMs = window._is3dMode ? 350 : PLAYBACK_TICK_MS;
         playInterval = setInterval(() => {
-            if (playbackMode === 0) return; // safety
-
-            const stepMonths = PLAYBACK_STEP_MONTHS[playbackMode] || 1;
-            let totalMonths = parseInt(combinedSlider.value) + stepMonths;
-
-            if (totalMonths > parseInt(combinedSlider.max)) {
-                totalMonths = parseInt(combinedSlider.max);
-                combinedSlider.value = totalMonths;
-                const { year, month } = totalMonthsToYearMonth(totalMonths);
-                yearInput.value = year;
-                monthInput.value = month;
-                updateTime(year, month);
-                playbackMode = 0;
-                updatePlaybackButtonLabel();
-                stopPlayback();
-                return;
-            }
-
+            const totalMonths = Math.min(limit, Number(combinedSlider.value) + Number(speed.value));
             combinedSlider.value = totalMonths;
             const { year, month } = totalMonthsToYearMonth(totalMonths);
-            yearInput.value = year;
-            monthInput.value = month;
             updateTime(year, month);
+            if (totalMonths >= limit) stopPlayback();
         }, tickMs);
     }
 
     function stopPlayback() {
         clearInterval(playInterval);
         playInterval = null;
-
-        // 재생 종료 — 팝업 억제 플래그 해제
         window.isPlaying = false;
         document.body.classList.remove('playback-mode');
-        document.body.dataset.playbackMode = '0'; // [playback flicker fix]
-
-        // 상단 재생 컨트롤 — 정지 표시
-        const tPlayBtn  = document.getElementById('timelinePlayBtn');
-        const tPauseBtn = document.getElementById('timelinePauseBtn');
-        if (tPlayBtn)  { tPlayBtn.classList.add('active'); tPlayBtn.style.opacity = '1'; tPlayBtn.style.color = ''; }
-        if (tPauseBtn) { tPauseBtn.classList.remove('active'); tPauseBtn.style.opacity = '0.4'; tPauseBtn.style.color = ''; }
-        updatePlaybackButtonLabel();
+        updatePlaybackControls(false);
     }
 
     // 슬라이더 rAF 상태 변수 (전역 스코프에서 공유)
@@ -15675,50 +15746,23 @@ const loadingMessages = [
             }
             const rankingVisible = !!ranking && getComputedStyle(ranking).display !== 'none';
             const rankingBottom = rankingVisible ? ranking.getBoundingClientRect().bottom + 6 : 0;
-            king.style.setProperty('top', `${Math.max(topbarBottom + 6, rankingBottom)}px`, 'important');
-            king.style.setProperty('right', '0', 'important');
+            const desktop = window.innerWidth >= 968 && !document.body.classList.contains('force-mobile');
+            const mapTools = document.getElementById('map-tile-toggle-group');
+            const mapToolsBottom = desktop ? (mapTools?.getBoundingClientRect().bottom || 0) : 0;
+            const panelTop = Math.max(topbarBottom + 6, mapToolsBottom + 12, rankingBottom);
+            king.style.setProperty('top', `${panelTop}px`, 'important');
+            king.style.setProperty('right', desktop ? 'var(--year-detail-offset, var(--workspace-gap, 0px))' : '0', 'important');
             king.style.removeProperty('left');
         });
     }
 
     function updateSliderTooltip(year, month) {
         const tooltip = document.getElementById('slider-year-tooltip');
-        const yearIndicator = document.getElementById('year-indicator');
-        const slider = document.getElementById('combinedSlider');
-        const yearDisplay = document.getElementById('current-year-display');
-        
-        if (!tooltip || !slider) return;
-        
-        // 툴팁 텍스트 설정
-        const yearText = year <= 0 ? `기원전 ${Math.abs(year)}년` : `${year}년`;
-        tooltip.textContent = yearText;
-
-        // 📱 모바일 연도 상시 표시 레이블 갱신
-        const mobileYearLabel = document.getElementById('mobile-year-label');
-        if (mobileYearLabel) mobileYearLabel.textContent = yearText;
-        
-        // year-indicator 비활성화 (하단 중앙 연도 표시로 대체)
-        
-        // 슬라이더 핸들 위치 계산
-        const min = parseInt(slider.min);
-        const max = parseInt(slider.max);
-        const value = parseInt(slider.value);
-        const percentage = ((value - min) / (max - min)) * 100;
-        
-        // 툴팁 위치 설정
-        tooltip.style.left = `${percentage}%`;
-        tooltip.classList.add('show');
-        
-        // 왼쪽 상단 연도 표시 업데이트
-        if (yearDisplay) {
-            const era = year <= 0 ? 'B.C.' : 'A.D.';
-            const yearStr = year <= 0 ? String(Math.abs(year)).padStart(4, '0') : String(year).padStart(4, '0');
-            const monthStr = String(month).padStart(2, '0');
-            const ganji = getGanji(year, month);
-            yearDisplay.textContent = `${era} ${yearStr}년 ${monthStr}월 ${ganji}`;
-        }
+        if (!tooltip) return;
+        updateTimelineRail(year, month);
+        tooltip.textContent = year < 0 ? `기원전 ${Math.abs(year)}년` : `${year}년`;
     }
-    
+
     // --- 7. 역사 기록 패널 업데이트 ---
     // 🚩 debounce + AbortController: 연속 연도 변경 시 마지막 값만 fetch, race condition 방지
     // (선언은 updateTime보다 앞에 있어야 TDZ 오류 없음 → 상단으로 이동됨)
@@ -16694,6 +16738,13 @@ const loadingMessages = [
           });
           html += `<section class="history-section">`;
           html += `<div class="history-section-heading">📖 원전 사료</div>`;
+          const duplicateSourceCounts = new Map();
+          for (const entry of window.sourceRecordDuplicates?.group(sourceRecords) || []) {
+            if (!entry.duplicates.length) continue;
+            for (const record of [entry.primary, ...entry.duplicates]) {
+              duplicateSourceCounts.set(String(record._id), entry.duplicates.length + 1);
+            }
+          }
           let sourceGroupIndex = 0;
           for (const [src, recs] of Object.entries(grouped)) {
             const color = sourceColors[src] || '#c8c8c8';
@@ -16705,13 +16756,16 @@ const loadingMessages = [
               const titleRow = r.title
                 ? `<div class="history-source-title">${_historyEntityLinks(r.title, year, recordMonth(r), heroFigures, { excludedLinks:r.link_exclusions })}${isChinese ? ' <span class="history-source-tag">원문</span>' : ''}</div>`
                 : '';
+              const duplicateCount = duplicateSourceCounts.get(String(r._id));
+              const duplicateBadge = duplicateCount
+                ? `<span class="history-source-duplicate" title="같은 출처·연월의 일치 본문">중복 후보 ${duplicateCount}건</span>` : '';
               const sourceEditButton = isAdmin
                 ? `<button type="button" class="history-edit-action history-source-edit" data-source-id="${_escapeHistoryInline(r._id)}" title="이 원전 사료 바로 수정">✏ 수정</button>`
                 : '';
               const content = r.content
                 ? `<div class="history-source-content${isChinese ? ' is-original' : ''}">${_historyRichContent(r.content, year, recordMonth(r), heroFigures, { excludedLinks:r.link_exclusions })}</div>`
                 : '';
-              html += `<div class="history-source-item" data-source-record-id="${_escapeHistoryInline(r._id)}"><div class="history-source-item-head">${titleRow}${sourceEditButton}</div>${content}${_historyVideoMarkup(r.video_url)}${commentWidget('source', r)}</div>`;
+              html += `<div class="history-source-item" data-source-record-id="${_escapeHistoryInline(r._id)}"><div class="history-source-item-head">${titleRow}${duplicateBadge}${sourceEditButton}</div>${content}${_historyVideoMarkup(r.video_url)}${commentWidget('source', r)}</div>`;
             });
             html += `</div></details>`;
           }
@@ -17326,16 +17380,16 @@ const loadingMessages = [
       const latlng = e.latlng;
       const textToCopy = `${latlng.lat.toFixed(6)}, ${latlng.lng.toFixed(6)}`;
       
-      // 🚩 [수정] 팝업 컨텐츠를 flexbox로 설정하여 내부 요소들을 세로로 정렬합니다.
       const popupContent = document.createElement('div');
-      popupContent.style.display = 'flex';
-      popupContent.style.flexDirection = 'column';
-      popupContent.style.gap = '8px'; // 버튼과 텍스트 사이의 간격
-      popupContent.innerHTML = `<span style="font-family:monospace;font-size:13px;font-weight:600;color:#f0d060;letter-spacing:0.04em;text-shadow:0 1px 3px rgba(0,0,0,0.7);">${textToCopy}</span>`;
-      
+      popupContent.className = 'map-context-actions';
+      const coordinates = document.createElement('div');
+      coordinates.className = 'map-context-coordinates';
+      coordinates.textContent = textToCopy;
+      popupContent.appendChild(coordinates);
+
       const copyButton = document.createElement('button');
       copyButton.innerText = '좌표 복사';
-      copyButton.className = 'primary'; // 버튼 스타일 적용
+      copyButton.className = 'map-context-action'; // 버튼 스타일 적용
       copyButton.onclick = () => {
         navigator.clipboard.writeText(textToCopy).then(() => {
           map.closePopup();
@@ -17350,7 +17404,7 @@ const loadingMessages = [
 
       const addCastleButton = document.createElement('button');
       addCastleButton.innerText = '여기에 새 오브젝트 만들기';
-      addCastleButton.className = 'primary';
+      addCastleButton.className = 'map-context-action';
       addCastleButton.onclick = () => {
       map.closePopup();
       // 🚩 [추가] 성 추가 폼을 여는 로직
@@ -17469,7 +17523,7 @@ const loadingMessages = [
       // � [추가] 광고 마커 생성 버튼 (편집 모드 + admin/superuser 전용)
       const addAdMarkerButton = document.createElement('button');
       addAdMarkerButton.innerText = '📢 여기에 광고 마커 만들기';
-      addAdMarkerButton.className = 'primary';
+      addAdMarkerButton.className = 'map-context-action';
       addAdMarkerButton.onclick = () => {
         map.closePopup();
         openAdMarkerForm(null, e.latlng);
@@ -17478,11 +17532,11 @@ const loadingMessages = [
       // �🚩 [수정] 편집 모드 버튼을 먼저 추가
       if (privileged) {
         const editModeButtonBottom = document.createElement('button');
-        editModeButtonBottom.className = 'primary';
+        editModeButtonBottom.className = 'map-context-action';
         
         if (editMode) {
           editModeButtonBottom.innerText = '편집 모드 나가기';
-          editModeButtonBottom.style.backgroundColor = '#dc3545';
+          editModeButtonBottom.classList.add('map-context-exit');
           editModeButtonBottom.onclick = () => {
             console.log('편집 모드 나가기 클릭');
             map.closePopup();
@@ -17490,7 +17544,6 @@ const loadingMessages = [
           };
         } else {
           editModeButtonBottom.innerText = '편집 모드 진입';
-          editModeButtonBottom.style.backgroundColor = '#28a745';
           editModeButtonBottom.onclick = () => {
             console.log('편집 모드 진입 클릭', {currentUser, editMode, privileged});
             map.closePopup();
@@ -17504,7 +17557,7 @@ const loadingMessages = [
       if (privileged) {
         const drawingToolButton = document.createElement('button');
         drawingToolButton.innerText = '✏️ 그리기 툴';
-        drawingToolButton.className = 'primary';
+        drawingToolButton.className = 'map-context-action';
         drawingToolButton.onclick = () => {
           if (currentUser?.role !== 'admin' && currentUser?.role !== 'superuser') return;
           map.closePopup();
@@ -17516,7 +17569,7 @@ const loadingMessages = [
       if (privileged) {
         const editTerritoryButton = document.createElement('button');
         editTerritoryButton.innerText = '🧭 이 영토 경계 편집';
-        editTerritoryButton.className = 'primary';
+        editTerritoryButton.className = 'map-context-action';
         editTerritoryButton.onclick = () => {
           if (currentUser?.role !== 'admin' && currentUser?.role !== 'superuser') return;
           map.closePopup();
@@ -17532,10 +17585,7 @@ const loadingMessages = [
         // 🦸 [추가] 영웅 위치 추가 버튼
         const addHeroPosBtn = document.createElement('button');
         addHeroPosBtn.innerText = '🦸 여기서 영웅 위치 추가';
-        addHeroPosBtn.className = 'primary';
-        addHeroPosBtn.style.backgroundColor = 'rgba(197,150,30,.3)';
-        addHeroPosBtn.style.borderColor = '#c5961e';
-        addHeroPosBtn.style.color = '#f5c842';
+        addHeroPosBtn.className = 'map-context-action';
         addHeroPosBtn.onclick = () => {
           map.closePopup();
           const _lat = e.latlng.lat.toFixed(5);
@@ -17567,8 +17617,7 @@ const loadingMessages = [
       if (currentUser && !currentUser.isGuest) {
           const addContributionButton = document.createElement('button');
           addContributionButton.innerText = '역사 연구 사료 제출';
-          addContributionButton.className = 'primary';
-          addContributionButton.style.marginTop = '5px';
+          addContributionButton.className = 'map-context-action';
           addContributionButton.onclick = () => {
               map.closePopup();
               // 기여 폼 열기
@@ -17584,7 +17633,20 @@ const loadingMessages = [
           popupContent.appendChild(addContributionButton);
       }
 
-      L.popup()
+      if (currentUser?.role === 'admin' && window.localEditDrafts?.showList) {
+        const recoverWorkButton = document.createElement('button');
+        recoverWorkButton.type = 'button';
+        recoverWorkButton.className = 'map-context-action';
+        recoverWorkButton.textContent = '💾 작업 복구';
+        recoverWorkButton.onclick = () => {
+          if (currentUser?.role !== 'admin') return;
+          map.closePopup();
+          window.localEditDrafts.showList();
+        };
+        popupContent.appendChild(recoverWorkButton);
+      }
+
+      L.popup({ className: 'map-context-popup' })
         .setLatLng(latlng)
         .setContent(popupContent)
         .openOn(map);
@@ -17881,8 +17943,17 @@ const loadingMessages = [
                     place_type: castle.place_type || (castle.is_capital ? 'capital' : castle.is_battle ? 'battle' : castle.is_gateway ? 'gateway' : 'normal')
                 }];
 
-            sortHistoryByStart(baseHistory).forEach(h => {
-                addCastleHistoryRow(h);
+            const phaseIndexes = new Map((castle.history || []).map((record, index) => [record, index]));
+            sortHistoryByStart(baseHistory).forEach(record => {
+                const row = addCastleHistoryRow(record);
+                const index = phaseIndexes.get(record);
+                if (index === undefined) return;
+                const moveButton = document.createElement('button');
+                moveButton.type = 'button';
+                moveButton.className = 'marker-history-move-btn';
+                moveButton.textContent = '다른 마커로 이동';
+                moveButton.addEventListener('click', () => transferMarkerHistory(castle, record, index));
+                row.querySelector('.history-link-record-btn').after(moveButton);
             });
         } else {
             // 그 외 타입: 단순 기간 
@@ -18250,6 +18321,49 @@ const loadingMessages = [
                 renderCastleHistoryLinkedRecords(row);
                 rebuildCastleHistoryGapButtons();
                 return row;
+    }
+
+    function transferMarkerHistory(source, record, phaseIndex) {
+        if (String(editingCastleKey) !== String(source._id) || JSON.stringify(captureMarkerDraft()) !== markerTransferBaseline) {
+            alert('저장하지 않은 편집이 있습니다. 저장한 뒤 마커를 다시 열어 기록을 옮겨 주세요.');
+            return;
+        }
+        const read = async (path, options) => {
+            const response = await fetch(`${API_BASE_URL}${path}`, options);
+            const data = await response.json();
+            if (!response.ok) throw Object.assign(new Error(data.message || '기록 이동 요청에 실패했습니다.'), { code:data.code });
+            return data;
+        };
+        let targetVersion;
+        window.openMarkerHistoryTransfer?.({
+            source, record,
+            search: (query, signal) => read(`/castle/search?q=${encodeURIComponent(query)}&limit=30`, { signal }),
+            move: async (target, allowOverlap) => {
+                if (JSON.stringify(captureMarkerDraft()) !== markerTransferBaseline) {
+                    throw new Error('마커 내용이 변경되었습니다. 저장하고 다시 시도해 주세요.');
+                }
+                if (!allowOverlap) {
+                    targetVersion = await read(`/castle/${encodeURIComponent(target._id)}`, { cache:'no-store' });
+                }
+                return read('/castle/history-transfer', {
+                    method:'POST',
+                    headers:{ 'Content-Type':'application/json', 'Authorization':`Bearer ${getToken()}` },
+                    body:JSON.stringify({
+                        sourceId:source._id, targetId:target._id, phaseIndex, allowOverlap,
+                        sourceRevision:source._editRevision ?? 0, targetRevision:targetVersion._editRevision ?? 0
+                    })
+                });
+            },
+            onSaved: async result => {
+                for (const updated of result.castles) {
+                    if (castles.some(castle => String(castle._id) === String(updated._id))) {
+                        await window.updateCastleInMemory(updated._id, updated);
+                    } else window.addCastleInMemory(updated);
+                }
+                if (String(editingCastleKey) === String(source._id)) window.openCastleForm(source._id);
+                window.showToast?.('역사 기록을 옮겼습니다.', 'success');
+            }
+        });
     }
 
     function _castleHistoryRowTime(row, side) {
@@ -26647,9 +26761,12 @@ kingSelect.addEventListener('change', () => {
         // 배경 클릭은 의도하지 않은 편집 내용 유실을 막기 위해 닫기 동작으로 사용하지 않는다.
         overlay.addEventListener('click', event => { if (event.target === overlay) event.stopPropagation(); });
         overlay.querySelectorAll('[data-action="close"]').forEach(button => button.addEventListener('click', () => close(false)));
-        overlay.querySelector('[data-action="delete"]').addEventListener('click', async () => {
-            const deleted = await window.deleteSourceRecord(String(record._id));
+        const deleteButton = overlay.querySelector('[data-action="delete"]');
+        deleteButton.addEventListener('click', async () => {
+            deleteButton.disabled = true;
+            const deleted = await window.deleteSourceRecord(String(record._id), Number(record.year));
             if (deleted) close(true);
+            else deleteButton.disabled = false;
         });
         form.addEventListener('submit', async event => {
             event.preventDefault();
@@ -26692,6 +26809,7 @@ kingSelect.addEventListener('change', () => {
                 } else if (layerVisibility.historyPanel) {
                     await updateHistoryPanel(data.year);
                 }
+                window.yearDetailPanel?.invalidateSourceRecords();
                 await _refreshHistoryPanelSearchAfterSave();
                 await window.refreshOpenHeroHistoricalRelations?.();
                 if (typeof showToast === 'function') showToast(`「${savedRecord.title || data.title}」 수정 저장 완료`, 'success');
@@ -26705,12 +26823,14 @@ kingSelect.addEventListener('change', () => {
     };
 
     // 원전사료(source_records) 삭제 함수 (패널 내 🗑 버튼에서 호출)
-    window.deleteSourceRecord = async function(id) {
-        if (!editMode || !(currentUser?.role === 'superuser' || currentUser?.role === 'admin')) return false;
+    window.deleteSourceRecord = async function(id, recordYear = Number(yearInput?.value)) {
+        if (!canAdminEditHistoryRecords()) {
+            alert('원전 사료는 관리자만 삭제할 수 있습니다.');
+            return false;
+        }
         if (!confirm('이 원전 사료 기록을 삭제하시겠습니까?')) return false;
-        const year = parseInt(yearInput?.value);
         try {
-            const res = await fetch(`${API_BASE_URL}/source-records/${id}`, {
+            const res = await fetch(`${API_BASE_URL}/source-records/${encodeURIComponent(id)}`, {
                 method: 'DELETE',
                 headers: { 'Authorization': `Bearer ${token}` }
             });
@@ -26718,14 +26838,17 @@ kingSelect.addEventListener('change', () => {
                 const err = await res.json().catch(() => ({}));
                 throw new Error(err.message || '삭제 실패');
             }
-            // 캐시 무효화 후 패널 갱신
-            if (!isNaN(year) && _historyPanelCache) _historyPanelCache.delete(year);
-            if (!isNaN(year) && layerVisibility.historyPanel) updateHistoryPanel(year);
-            return true;
         } catch (error) {
             alert('사료 기록 삭제 실패: ' + error.message);
             return false;
         }
+        if (String(window._historyRecordFocusRequest?.id) === id) window._historyRecordFocusRequest = null;
+        window.refreshHistoryPanelForYear(recordYear);
+        window.yearDetailPanel?.invalidateSourceRecords();
+        _refreshHistoryPanelSearchAfterSave().catch(error => console.warn('사료 검색 갱신 실패:', error));
+        window.refreshOpenHeroHistoricalRelations?.();
+        showToast?.('원전 사료를 삭제했습니다.', 'success');
+        return true;
     };
 
     document.getElementById('addHistoryForm').addEventListener('submit', async (e) => {
@@ -27921,43 +28044,12 @@ kingSelect.addEventListener('change', () => {
             });
         })();
 
-        // ===== 🚩 [재생 버튼] 사이클 속도 버튼 설정 (▶→▶▶→▶▶▶→▶▶▶▶→▶) =====
-        function _cyclePlayback() {
-            playbackMode = (playbackMode + 1) % 4;
-            updatePlaybackButtonLabel();
-            if (playbackMode === 0) {
-                stopPlayback();
-            } else if (playbackMode === 1) {
-                startPlayback();
-            }
-            // 모드 2, 3: 타이머 유지, 틱에서 stepMonths만 바뀜
-        }
-        function _stopPlaybackBtn() {
-            playbackMode = 0;
-            updatePlaybackButtonLabel();
-            stopPlayback();
-        }
-
-        playBtn.onclick = null;
-        playBtn.addEventListener('click', _cyclePlayback);
-        pauseBtn.onclick = null;
-        pauseBtn.addEventListener('click', _stopPlaybackBtn);
-
-        // timelinePlayBtn: cycling (PC에서 보이는 버튼)
-        const _tPlayBtn = document.getElementById('timelinePlayBtn');
-        const _tPauseBtn = document.getElementById('timelinePauseBtn');
-        if (_tPlayBtn) {
-            _tPlayBtn.onclick = null;
-            _tPlayBtn.addEventListener('click', _cyclePlayback);
-            _tPlayBtn.textContent = PLAYBACK_LABELS[0];
-            _tPlayBtn.title = PLAYBACK_TITLES[0];
-        }
-        if (_tPauseBtn) {
-            _tPauseBtn.onclick = null;
-            _tPauseBtn.addEventListener('click', _stopPlaybackBtn);
-        }
-        playBtn.textContent = PLAYBACK_LABELS[0];
-        playBtn.title = PLAYBACK_TITLES[0];
+        const togglePlayback = () => playInterval ? stopPlayback() : startPlayback();
+        playBtn.addEventListener('click', togglePlayback);
+        pauseBtn.addEventListener('click', stopPlayback);
+        document.getElementById('timelinePlayBtn').addEventListener('click', togglePlayback);
+        document.getElementById('timelinePlaybackSpeed').addEventListener('change', () => updatePlaybackControls(!!playInterval));
+        updatePlaybackControls(false);
 
         // ===== 🚩 [슬라이더 핸들러] rAF 기반 실시간 업데이트 =====
         combinedSlider.addEventListener('input', () => {
@@ -28005,12 +28097,54 @@ kingSelect.addEventListener('change', () => {
             }
         };
         combinedSlider.addEventListener('change', _removeCompactLabels);
-        combinedSlider.addEventListener('mouseup', _removeCompactLabels);
-        combinedSlider.addEventListener('touchend', _removeCompactLabels);
 
-        // 슬라이더 조작 시 재생 정지 (playbackMode 리셋)
-        combinedSlider.addEventListener('mousedown', () => { document.body.classList.add('slider-dragging'); playbackMode = 0; updatePlaybackButtonLabel(); stopPlayback(); });
-        combinedSlider.addEventListener('touchstart', () => { document.body.classList.add('slider-dragging'); playbackMode = 0; updatePlaybackButtonLabel(); stopPlayback(); });
+        // 입력값은 실제 월 단위로 유지하고, 포인터 위치만 압축된 눈금으로 환산한다.
+        const timelineRail = document.getElementById('timeline-rail');
+        let timelinePointer = null;
+        let timelinePointerStart = '';
+        function setTimelineFromPointer(event) {
+            const { left, width } = timelineRail.getBoundingClientRect();
+            if (!width) return;
+            const months = timelineRailScale().toMonths((event.clientX - left) / width);
+            if (Number(combinedSlider.value) === months) return;
+            combinedSlider.value = months;
+            combinedSlider.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+
+        combinedSlider.addEventListener('pointerdown', event => {
+            if (event.button !== 0 || timelinePointer !== null) return;
+            event.preventDefault();
+            combinedSlider.focus({ preventScroll: true });
+            combinedSlider.setPointerCapture(event.pointerId);
+            timelinePointer = event.pointerId;
+            timelinePointerStart = combinedSlider.value;
+            document.body.classList.add('slider-dragging');
+            stopPlayback();
+            setTimelineFromPointer(event);
+        });
+        combinedSlider.addEventListener('pointermove', event => {
+            if (event.pointerId === timelinePointer) setTimelineFromPointer(event);
+        });
+        function finishTimelinePointer(event) {
+            if (event.pointerId !== timelinePointer) return;
+            timelinePointer = null;
+            if (combinedSlider.value !== timelinePointerStart) {
+                combinedSlider.dispatchEvent(new Event('change', { bubbles: true }));
+            } else {
+                _removeCompactLabels();
+            }
+        }
+        combinedSlider.addEventListener('pointerup', event => {
+            if (event.pointerId === timelinePointer) setTimelineFromPointer(event);
+            finishTimelinePointer(event);
+        });
+        combinedSlider.addEventListener('pointercancel', finishTimelinePointer);
+        combinedSlider.addEventListener('lostpointercapture', finishTimelinePointer);
+        combinedSlider.addEventListener('keydown', event => {
+            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
+                stopPlayback();
+            }
+        });
 
         // 초기 슬라이더 툴팁
         const _initTotalMonths = parseInt(combinedSlider.value);
@@ -32280,7 +32414,7 @@ kingSelect.addEventListener('change', () => {
                 // body 클래스 추가 → CSS가 모든 z-index 처리
                 document.body.classList.add('mode-3d');
 
-                // 🚩 tile toggle + play controls를 body 최상위로 이동 (stacking context 탈출)
+                // 지도 타일 버튼을 body 최상위로 이동
                 const _tgEl = document.getElementById('map-tile-toggle-group');
                 if (_tgEl && !_tgEl._3d_origParent) {
                     _tgEl._3d_origParent = _tgEl.parentNode;
@@ -32291,15 +32425,6 @@ kingSelect.addEventListener('change', () => {
                     _tgEl.style.setProperty('right', '0', 'important');
                     _tgEl.style.setProperty('z-index', '2610', 'important');
                 }
-                const _pcEl = document.getElementById('timeline-play-controls');
-                if (_pcEl && !_pcEl._3d_origParent) {
-                    _pcEl._3d_origParent = _pcEl.parentNode;
-                    _pcEl._3d_origNext   = _pcEl.nextSibling;
-                    document.body.appendChild(_pcEl);
-                    _pcEl.style.setProperty('position', 'fixed', 'important');
-                    _pcEl.style.setProperty('top', 'var(--topbar-h, 46px)', 'important');
-                    _pcEl.style.setProperty('z-index', '2610', 'important');
-                }
 
                 // 🚩 [추가] #rightPanel을 body 맨 끝으로 이동 → mlOverlay(z-index:2500) 위에 쌓이도록
                 const rightPanel = document.getElementById('rightPanel');
@@ -32308,54 +32433,56 @@ kingSelect.addEventListener('change', () => {
                     rightPanel._3d_originalNextSibling = rightPanel.nextSibling;
                     document.body.appendChild(rightPanel);
                 }
-                // play-controls right 위치: tile toggle 왼쪽 끝에 딱 붙이기
-                const _syncPlayCtrl3d = () => {
+                const _positionGlobeTools = () => {
                     const tileGrp = document.getElementById('map-tile-toggle-group');
-                    const playCtrl = document.getElementById('timeline-play-controls');
-                    if (tileGrp && playCtrl) {
+                    if (tileGrp) {
                         const tgRect = tileGrp.getBoundingClientRect();
                         const topbarBottom = document.getElementById('top-bar-container')?.getBoundingClientRect().bottom || 46;
                         const mobileControls = window.innerWidth < 968 || document.body.classList.contains('force-mobile');
                         const top = Math.ceil(Math.max(mobileControls ? 54 : 46, topbarBottom));
                         const cameraControls = document.getElementById('ml-nav-ctrl');
-                        for (const control of [tileGrp, playCtrl, cameraControls]) control?.style.setProperty('top', `${top}px`, 'important');
+                        for (const control of [tileGrp, cameraControls]) control?.style.setProperty('top', `${top}px`, 'important');
                         const tileRight = window.innerWidth - tgRect.left;
-                        playCtrl.style.right = (tileRight + 4) + 'px';
-                        if (cameraControls) cameraControls.style.right = (tileRight + playCtrl.getBoundingClientRect().width + 8) + 'px';
+                        const cameraRight = tileRight + 4;
+                        if (cameraControls) cameraControls.style.right = cameraRight + 'px';
+                        const zoomControls = document.getElementById('ml-globe-zoom-control');
+                        if (zoomControls) {
+                            const cameraWidth = cameraControls?.getBoundingClientRect().width || 0;
+                            zoomControls.style.top = (mobileControls ? top + tgRect.height + 6 : top) + 'px';
+                            zoomControls.style.right = mobileControls ? '8px' : (cameraRight + cameraWidth + 4) + 'px';
+                        }
                     }
                 };
-                setTimeout(_syncPlayCtrl3d, 400);
-                window._syncPlayCtrl3d = _syncPlayCtrl3d;
-                window.addEventListener('resize', _syncPlayCtrl3d);
+                setTimeout(_positionGlobeTools, 400);
+                window._positionGlobeTools = _positionGlobeTools;
+                window.addEventListener('resize', _positionGlobeTools);
             }
             function _restoreUiAfter3d() {
                 document.body.classList.remove('mode-3d');
 
-                // 🚩 tile toggle + play controls 원위치 복원 (역순으로 복원 — nextSibling 의존성 회피)
-                ['timeline-play-controls', 'map-tile-toggle-group'].forEach(id => {
-                    const el = document.getElementById(id);
-                    if (el && el._3d_origParent) {
-                        const p = el._3d_origParent, n = el._3d_origNext;
-                        try {
-                            if (n && n.parentNode === p) p.insertBefore(el, n); else p.appendChild(el);
-                        } catch(e) {
-                            try { document.body.appendChild(el); } catch(e2) {}
-                        }
-                        el.style.removeProperty('position');
-                        el.style.removeProperty('top');
-                        el.style.removeProperty('right');
-                        el.style.removeProperty('z-index');
-                        delete el._3d_origParent;
-                        delete el._3d_origNext;
+                // 지도 타일 버튼 원위치 복원
+                const el = document.getElementById('map-tile-toggle-group');
+                if (el && el._3d_origParent) {
+                    const p = el._3d_origParent, n = el._3d_origNext;
+                    try {
+                        if (n && n.parentNode === p) p.insertBefore(el, n); else p.appendChild(el);
+                    } catch(e) {
+                        try { document.body.appendChild(el); } catch(e2) {}
                     }
-                });
-                // 3D용 resize 리스너 해제
-                if (window._syncPlayCtrl3d) {
-                    window.removeEventListener('resize', window._syncPlayCtrl3d);
-                    delete window._syncPlayCtrl3d;
+                    el.style.removeProperty('position');
+                    el.style.removeProperty('top');
+                    el.style.removeProperty('right');
+                    el.style.removeProperty('z-index');
+                    delete el._3d_origParent;
+                    delete el._3d_origNext;
                 }
-                // 2D 모드: play-controls는 항상 body fixed로 재정렬
-                setTimeout(() => { if (window._positionPlayCtrl) window._positionPlayCtrl(); }, 100);
+                // 3D용 resize 리스너 해제
+                if (window._positionGlobeTools) {
+                    window.removeEventListener('resize', window._positionGlobeTools);
+                    delete window._positionGlobeTools;
+                }
+                // 2D 모드로 돌아갈 때 지도 타일 버튼 위치를 갱신한다.
+                setTimeout(() => { if (window._positionMapTiles) window._positionMapTiles(); }, 100);
 
                 // 🚩 [추가] #rightPanel 원래 위치 복원
                 const rightPanel = document.getElementById('rightPanel');
@@ -32373,9 +32500,6 @@ kingSelect.addEventListener('change', () => {
                     rightPanel.style.removeProperty('z-index');
                     rightPanel.style.removeProperty('position');
                 }
-                // play-controls right 복원 (2D positionPlayCtrl 기준)
-                // 2D 모드로 복귀 시 positionPlayCtrl이 재정렬 처리
-                setTimeout(() => { if (window._positionPlayCtrl) window._positionPlayCtrl(); }, 150);
 
                 // 🚩 타임슬라이더 강제 복원 (3D 모드 진입 전 숨겨진 경우 대비)
                 const _slider2 = document.getElementById('combinedSlider');
@@ -32437,7 +32561,7 @@ kingSelect.addEventListener('change', () => {
                 leafletPopup.setContent(document.createElement('div'));
                 map.closePopup(leafletPopup);
                 if (globeLocationPopup) globeLocationPopup.remove();
-                globeLocationPopup = new maplibregl.Popup({ closeButton: true, maxWidth: '290px', className: 'ml3d-popup' })
+                globeLocationPopup = new maplibregl.Popup({ closeButton: true, maxWidth: '290px', className: 'ml3d-popup map-context-popup' })
                     .setLngLat([lngLat.lng, lngLat.lat])
                     .setDOMContent(popupContent)
                     .addTo(mlMap);
@@ -32507,23 +32631,20 @@ kingSelect.addEventListener('change', () => {
                 let control = document.getElementById('ml-globe-zoom-control');
                 if (control) {
                     control.style.display = 'flex';
+                    requestAnimationFrame(() => window._positionGlobeTools?.());
                     return control;
                 }
                 control = document.createElement('div');
                 control.id = 'ml-globe-zoom-control';
-                control.style.cssText = [
-                    'position:fixed', 'left:8px', 'top:50%', 'transform:translateY(-50%)',
-                    'z-index:2610', 'display:flex', 'flex-direction:column',
-                    'background:rgba(55,35,18,.9)', 'border:1px solid rgba(205,176,118,.28)',
-                    'border-radius:5px', 'overflow:hidden', 'box-shadow:0 2px 8px rgba(0,0,0,.42)'
-                ].join(';');
-                const addButton = (label, title, action) => {
+                control.setAttribute('role', 'group');
+                control.setAttribute('aria-label', '지도 확대·축소 및 세계 보기');
+                const addButton = (icon, title, action) => {
                     const button = document.createElement('button');
                     button.type = 'button';
-                    button.textContent = label;
+                    button.innerHTML = `<svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon}</svg>`;
                     button.title = title;
                     button.setAttribute('aria-label', title);
-                    button.style.cssText = 'width:38px;height:40px;border:0;border-bottom:1px solid rgba(205,176,118,.16);background:transparent;color:#eadfc8;font-size:25px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;';
+                    button.className = 'map-camera-btn';
                     button.addEventListener('click', event => {
                         event.preventDefault();
                         event.stopPropagation();
@@ -32532,18 +32653,18 @@ kingSelect.addEventListener('change', () => {
                     control.appendChild(button);
                     return button;
                 };
-                addButton('+', '확대', () => mlMap.easeTo({ zoom: mlMap.getZoom() + 0.75, duration: 260 }));
-                addButton('−', '축소', () => mlMap.easeTo({ zoom: mlMap.getZoom() - 0.75, duration: 260 }));
-                addButton('◇', '북쪽 정렬', () => mlMap.easeTo({ bearing: 0, pitch: 0, duration: 350 }));
-                addButton('◎', '세계 보기', () => mlMap.flyTo({ center: [118.5, 36.4], zoom: 2.35, pitch: 0, bearing: 0, duration: 700 }));
-                const locationToolButton = addButton('⌖', '관리자 지도 위치 도구', activateGlobeLocationPicker);
+                addButton('<path d="M6 12h12M12 6v12"/>', '확대', () => mlMap.easeTo({ zoom: mlMap.getZoom() + 0.75, duration: 260 }));
+                addButton('<path d="M6 12h12"/>', '축소', () => mlMap.easeTo({ zoom: mlMap.getZoom() - 0.75, duration: 260 }));
+                addButton('<path d="M7 18V6l10 12V6"/>', '북쪽 정렬', () => mlMap.easeTo({ bearing: 0, pitch: 0, duration: 350 })).classList.add('globe-mobile-north');
+                addButton('<circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="3.5" ry="8"/><path d="M4 12h16"/>', '세계 보기', () => mlMap.flyTo({ center: [118.5, 36.4], zoom: 2.35, pitch: 0, bearing: 0, duration: 700 }));
+                const locationToolButton = addButton('<circle cx="12" cy="12" r="6"/><path d="M12 3v5m0 8v5M3 12h5m8 0h5"/>', '관리자 지도 위치 도구', activateGlobeLocationPicker);
                 locationToolButton.dataset.adminLocationTool = '1';
-                locationToolButton.style.fontSize = '20px';
-                locationToolButton.style.display = isGlobeAdmin() ? 'flex' : 'none';
+                locationToolButton.style.display = isGlobeAdmin() ? '' : 'none';
                 window._refreshGlobeAdminTool = () => {
-                    locationToolButton.style.display = isGlobeAdmin() ? 'flex' : 'none';
+                    locationToolButton.style.display = isGlobeAdmin() ? '' : 'none';
                 };
                 document.body.appendChild(control);
+                requestAnimationFrame(() => window._positionGlobeTools?.());
                 return control;
             }
 
@@ -32926,7 +33047,7 @@ kingSelect.addEventListener('change', () => {
                         `;
                         document.body.appendChild(_navEl);
                         // Use the same measured row layout on first entry and re-entry.
-                        requestAnimationFrame(() => window._syncPlayCtrl3d?.());
+                        requestAnimationFrame(() => window._positionGlobeTools?.());
                         window._ml3dNavEl = _navEl;
                         window.mlMap3d = mlMap;
                         mlMap.on('style.load', () => window.eclipseLayer?.restoreAfterStyleChange());
@@ -32936,14 +33057,21 @@ kingSelect.addEventListener('change', () => {
                         window._is3dMode = true;
                         if (window._enter3dPopulationMode) window._enter3dPopulationMode();
                         ensureGlobeZoomControl();
-                        const syncMapLibreZoomTip = () => {
-                            if (typeof window._setMapZoomLevel === 'function') {
-                                window._setMapZoomLevel(mlMap.getZoom());
+                        const globeDistanceScale = new maplibregl.ScaleControl({ maxWidth: 96, unit: 'metric' });
+                        let globeScaleElement;
+                        mlMap.addControl({
+                            onAdd(globe) {
+                                globeScaleElement = globeDistanceScale.onAdd(globe);
+                                globe.on('move', updateMapReadout);
+                                return globeScaleElement;
+                            },
+                            onRemove(globe) {
+                                globe.off('move', updateMapReadout);
+                                globeDistanceScale.onRemove();
                             }
-                        };
-                        mlMap.on('zoom', syncMapLibreZoomTip);
-                        mlMap.on('zoomend', syncMapLibreZoomTip);
-                        syncMapLibreZoomTip();
+                        });
+                        mapReadout.appendChild(globeScaleElement);
+                        updateMapReadout();
                         mlMap.on('error', (e) => console.error('[3D] MapLibre error:', e.error));
 
                         // MapLibre 지도 위치 메뉴: PC 우클릭, 관리자 위치 도구, 모바일 길게 누르기.
@@ -33459,6 +33587,7 @@ kingSelect.addEventListener('change', () => {
                         mlMap.resize();
                         // 🚩 재진입 시 _is3dMode 복원 (exit3d에서 false로 설정됨)
                         window._is3dMode = true;
+                        updateMapReadout();
                         if (window._enter3dPopulationMode) window._enter3dPopulationMode();
                         if (!document.getElementById('ml-nav-ctrl')) {
                             const _navEl2 = document.createElement('div');
@@ -33472,7 +33601,7 @@ kingSelect.addEventListener('change', () => {
                                 <button type="button" class="map-camera-btn map-camera-north" onclick="window.mlMap3d&&window.mlMap3d.easeTo({bearing:0,pitch:0})" title="북쪽 정렬" aria-label="북쪽 정렬"><svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 19V5l10 14V5"/></svg></button>
                             `;
                             document.body.appendChild(_navEl2);
-                            requestAnimationFrame(() => window._syncPlayCtrl3d?.());
+                            requestAnimationFrame(() => window._positionGlobeTools?.());
                             window._ml3dNavEl = _navEl2;
                         }
 
@@ -33545,9 +33674,8 @@ kingSelect.addEventListener('change', () => {
                 if (starBackdrop) starBackdrop.style.display = 'none';
                 const globeZoomControl = document.getElementById('ml-globe-zoom-control');
                 if (globeZoomControl) globeZoomControl.style.display = 'none';
-                if (typeof window._setMapZoomLevel === 'function') {
-                    window._setMapZoomLevel(map.getZoom());
-                }
+                updateMapReadout();
+
                 btn3d.classList.remove('active');
 
                 // ★ 1. mlOverlay 즉시 숨김 (가장 먼저 — 이게 안 꺼지면 UI 가림)
@@ -33587,7 +33715,7 @@ kingSelect.addEventListener('change', () => {
                     }
                     const { year, month } = getCurrentYearMonth();
                     if (typeof updateMap === 'function') updateMap(year, month, false, true);
-                    if (window._positionPlayCtrl) window._positionPlayCtrl();
+                    if (window._positionMapTiles) window._positionMapTiles();
                 }, 80);
             }
             // 햄버거 관리자 메뉴 등 IIFE 밖의 UI에서도 같은 종료 루틴을 사용한다.
@@ -34622,103 +34750,29 @@ kingSelect.addEventListener('change', () => {
         };
         speedDisplay.textContent = `${playbackSpeedSlider.value}월/초`;
 
-        // 🚩 [추가] 타임라인 1개월 스텝 버튼 (가속도 지원)
         (function() {
-            function setupSliderStepBtn(btnId, direction) {
-                const btn = document.getElementById(btnId);
-                if (!btn) return;
-                let _timer = null;
-                let _delay = 400;
-
-                function doStep() {
-                    stopPlayback();
-                    const sl = document.getElementById('combinedSlider');
-                    const newVal = Math.max(parseInt(sl.min), Math.min(parseInt(sl.max), parseInt(sl.value) + direction));
-                    sl.value = newVal;
-                    sl.dispatchEvent(new Event('input', { bubbles: true }));
-                    _delay = Math.max(55, Math.round(_delay * 0.82));
-                    _timer = setTimeout(doStep, _delay);
-                }
-
-                function startPress(e) {
-                    e.preventDefault();
-                    if (_timer) return;
-                    _delay = 400;
-                    btn.classList.add('pressing');
-                    doStep();
-                }
-
-                function endPress() {
-                    if (_timer) { clearTimeout(_timer); _timer = null; }
-                    btn.classList.remove('pressing');
-                    _delay = 400;
-                }
-
-                btn.addEventListener('mousedown', startPress);
-                btn.addEventListener('touchstart', startPress, { passive: false });
-                btn.addEventListener('mouseup', endPress);
-                btn.addEventListener('mouseleave', endPress);
-                btn.addEventListener('touchend', endPress);
-                btn.addEventListener('touchcancel', endPress);
-                // prevent context menu on long press
-                btn.addEventListener('contextmenu', e => e.preventDefault());
-            }
-
-            setupSliderStepBtn('sliderStepBack', -1);
-            setupSliderStepBtn('sliderStepFwd', +1);
-        })();
-
-        // 🚩 [수정] 상단 재생 컨트롤 — 위치 조정만 담당 (cycling 핸들러는 위에서 이미 등록)
-        (function() {
-            const playCtrl  = document.getElementById('timeline-play-controls');
             const tileToggle = document.getElementById('map-tile-toggle-group');
+            if (!tileToggle) return;
+            const topbar = document.getElementById('top-bar-container');
 
-            // 지도 종류에 따라 #map 내부 좌표계가 달라지므로 두 그룹 모두 body 기준으로 고정한다.
-            function positionPlayCtrl() {
-                if (!playCtrl || !tileToggle) return;
-                // 3D 모드 중에는 _elevateUiFor3d가 직접 관리하므로 스킵
+            function positionMapTiles() {
                 if (window._is3dMode) return;
-                // 다크/라이트/일반 지도에서도 동일한 화면 좌표를 사용하도록 body 직속으로 이동
-                if (tileToggle.parentElement !== document.body) {
-                    document.body.appendChild(tileToggle);
-                }
-                if (playCtrl.parentElement !== document.body) {
-                    document.body.appendChild(playCtrl);
-                }
-                // PC에서는 body로 이동한 뒤 기존 absolute top:0이 상단바 뒤를 가리므로
-                // 상단바의 실제 하단 좌표에 고정한다. 모바일은 !important 미디어 규칙이 우선한다.
-                const topBar = document.getElementById('top-bar-container');
-                const topBarBottom = topBar
-                    ? Math.round(topBar.getBoundingClientRect().bottom)
-                    : 46;
+                if (tileToggle.parentElement !== document.body) document.body.appendChild(tileToggle);
+                const topbarBottom = Math.round(topbar?.getBoundingClientRect().bottom || 46);
                 tileToggle.style.position = 'fixed';
-                tileToggle.style.top = Math.max(topBarBottom, 46) + 'px';
+                tileToggle.style.top = Math.max(topbarBottom, 46) + 'px';
                 tileToggle.style.right = '0';
                 tileToggle.style.zIndex = '2610';
-                // CSS 레이아웃 확정 후 tile toggle의 실제 위치를 읽어 재생버튼을 붙임
-                requestAnimationFrame(function() {
-                    const tgRect  = tileToggle.getBoundingClientRect();
-                    const topPx   = tgRect.top  > 0 ? tgRect.top  : 46;
-                    const rightPx = window.innerWidth - tgRect.left;
-                    playCtrl.style.position = 'fixed';
-                    playCtrl.style.top      = topPx + 'px';
-                    playCtrl.style.right    = (rightPx + 4) + 'px';
-                    playCtrl.style.zIndex   = '2610';
-                });
             }
-            // 최초 호출: CSS 레이아웃 확정 뒤 실행
-            requestAnimationFrame(function() { requestAnimationFrame(positionPlayCtrl); });
-            window.addEventListener('resize', positionPlayCtrl);
-            window._positionPlayCtrl = positionPlayCtrl;
-            if (typeof ResizeObserver === 'function') {
-                const controlSizeObserver = new ResizeObserver(() => {
-                    if (window._is3dMode) window._syncPlayCtrl3d?.();
-                    else positionPlayCtrl();
-                });
-                if (tileToggle) controlSizeObserver.observe(tileToggle);
-                if (playCtrl) controlSizeObserver.observe(playCtrl);
-                const topbar = document.getElementById('top-bar-container');
-                if (topbar) controlSizeObserver.observe(topbar);
+
+            requestAnimationFrame(positionMapTiles);
+            window.addEventListener('resize', positionMapTiles);
+            window._positionMapTiles = positionMapTiles;
+            if (topbar && typeof ResizeObserver === 'function') {
+                new ResizeObserver(() => {
+                    if (window._is3dMode) window._positionGlobeTools?.();
+                    else positionMapTiles();
+                }).observe(topbar);
             }
         })();
 
@@ -35305,59 +35359,47 @@ kingSelect.addEventListener('change', () => {
             });
         }
 
-        // 📜 사관청 소식 버튼 — iframe 팝업으로 열기
+        // 사관청 소식은 상단 버튼이나 로그인 직후 같은 팝업에서 연다.
         (function() {
-            const nlBtn     = document.getElementById('newsletterLink');
-            const nlOverlay = document.getElementById('newsletter-popup-overlay');
-            const nlIframe  = document.getElementById('newsletter-popup-iframe');
-            const nlCloseBtn = document.getElementById('newsletter-popup-close');
-            if (!nlBtn || !nlOverlay || !nlIframe) return;
+            const trigger = document.getElementById('newsletterLink');
+            const overlay = document.getElementById('newsletter-popup-overlay');
+            const frame = document.getElementById('newsletter-popup-iframe');
+            if (!trigger || !overlay || !frame) return;
 
-            function isMobile() {
-                return window.innerWidth <= 768;
-            }
-
+            let previousFocus;
+            let previousOverflow;
             function openNewsletter() {
-                if (!nlIframe.src || !nlIframe.src.includes('newsletter.html')) {
-                    nlIframe.src = 'newsletter.html?popup=1';
-                }
-                // 모바일: 전체화면, 닫기 버튼 표시
-                if (isMobile()) {
-                    nlIframe.style.cssText = 'width:100vw; max-width:100vw; height:100dvh; border:none; border-radius:0; box-shadow:none; background:transparent;';
-                    if (nlCloseBtn) nlCloseBtn.style.display = 'flex';
-                } else {
-                    nlIframe.style.cssText = 'width:92vw; max-width:1100px; height:88vh; border:none; border-radius:12px; box-shadow:none; background:transparent;';
-                    if (nlCloseBtn) nlCloseBtn.style.display = 'none';
-                }
-                nlOverlay.style.display = 'flex';
-                window.bringAppPanelToFront?.(nlOverlay, { keepTimeControls:false });
+                if (!overlay.hidden) return;
+                if (!frame.hasAttribute('src')) frame.src = '/newsletter.html?popup=1';
+                previousFocus = document.activeElement;
+                previousOverflow = document.body.style.overflow;
+                overlay.hidden = false;
+                window.bringAppPanelToFront?.(overlay, { keepTimeControls:false });
                 document.body.style.overflow = 'hidden';
+                frame.focus();
             }
             function closeNewsletter() {
-                nlOverlay.style.display = 'none';
-                window.releaseAppPanel?.(nlOverlay);
-                if (nlCloseBtn) nlCloseBtn.style.display = 'none';
-                document.body.style.overflow = '';
+                if (overlay.hidden) return;
+                overlay.hidden = true;
+                window.releaseAppPanel?.(overlay);
+                document.body.style.overflow = previousOverflow;
+                previousFocus?.focus();
             }
 
-            nlBtn.addEventListener('click', openNewsletter);
-
-            // 오버레이 배경 클릭 시 닫기
-            nlOverlay.addEventListener('click', (e) => {
-                if (e.target === nlOverlay) closeNewsletter();
+            window.openMapNewsletter = openNewsletter;
+            trigger.addEventListener('click', openNewsletter);
+            overlay.addEventListener('click', event => {
+                if (event.target === overlay) closeNewsletter();
             });
-
-            // ESC 키 닫기
-            document.addEventListener('keydown', (e) => {
-                if (e.key === 'Escape' && nlOverlay.style.display === 'flex') closeNewsletter();
+            document.addEventListener('keydown', event => {
+                if (event.key === 'Escape') closeNewsletter();
             });
-
-            // iframe 내부에서 보내는 닫기 메시지
-            window.addEventListener('message', (e) => {
-                if (e.data && e.data.type === 'nl-close') closeNewsletter();
+            window.addEventListener('message', event => {
+                if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.type === 'nl-close') {
+                    closeNewsletter();
+                }
             });
         })();
-
 
         // 🗑️ 휴지통 관련 이벤트 리스너들
         const trashBtnDropdown = document.getElementById('trashBtnDropdown');

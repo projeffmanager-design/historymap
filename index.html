@@ -4,6 +4,90 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
     <title>고려만리지도 | 시간으로 탐색하는 한국·동아시아 역사지도</title>
+    <link rel="stylesheet" href="/public/assets/workspace-theme.css?v=1">
+    <style>
+        body.app-initial-loading {
+            overflow: hidden !important;
+            background: var(--workspace-base);
+        }
+        body.app-initial-loading #top-bar-container { display: none !important; }
+        #initial-loading-screen {
+            position: fixed;
+            inset: 0;
+            z-index: 2147483647;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100dvh;
+            padding: 16px;
+            box-sizing: border-box;
+            background: radial-gradient(ellipse at 50% 38%, var(--workspace-field), var(--workspace-base) 72%);
+            color: var(--workspace-text);
+            font-family: var(--workspace-font);
+        }
+        .initial-loading-logo {
+            width: auto;
+            height: 40px;
+            max-width: 100%;
+            object-fit: contain;
+            margin-bottom: 22px;
+        }
+        .initial-loading-spinner {
+            width: 56px;
+            height: 56px;
+            margin-bottom: 26px;
+            box-sizing: border-box;
+            border: 4px solid var(--workspace-border);
+            border-top-color: var(--workspace-accent);
+            border-radius: 50%;
+            animation: initial-loading-spin 1s linear infinite;
+        }
+        .initial-loading-track {
+            width: min(360px, 80%);
+            height: 6px;
+            margin-bottom: 10px;
+            overflow: hidden;
+            background: var(--workspace-field);
+            border: 1px solid var(--workspace-border);
+            border-radius: 999px;
+        }
+        #loading-progress-bar-initial {
+            width: 0;
+            height: 100%;
+            background: linear-gradient(90deg, #739fc7, var(--workspace-accent));
+            border-radius: inherit;
+            transition: width .3s ease;
+        }
+        #loading-percentage-initial {
+            margin-bottom: 12px;
+            color: var(--workspace-accent);
+            font-size: 13px;
+            font-weight: 650;
+            font-variant-numeric: tabular-nums;
+        }
+        #loading-message-text {
+            min-height: 2.8em;
+            color: var(--workspace-muted);
+            font-size: 14px;
+            line-height: 1.4;
+            text-align: center;
+        }
+        #loading-screen-version {
+            position: absolute;
+            right: 20px;
+            bottom: 16px;
+            color: var(--workspace-muted);
+            font: 11px ui-monospace, monospace;
+        }
+        @keyframes initial-loading-spin {
+            to { transform: rotate(360deg); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .initial-loading-spinner { animation: none; }
+            #loading-progress-bar-initial { transition: none; }
+        }
+    </style>
     <meta name="description" content="연도와 월을 이동하며 한국과 동아시아의 국가, 영토, 도시, 인물과 사건을 함께 탐색하는 디지털 역사지도입니다.">
     <meta name="robots" content="index,follow,max-image-preview:large">
     <link rel="canonical" href="https://www.koreamanri.com/">
@@ -52,7 +136,7 @@
 // 🚀 [스마트 캐시 관리] 데이터 구조 변경 시에만 IndexedDB 삭제
 (function() {
     const CONFIG = {
-        APP_VERSION: '4.0.0',           // [v4.0.0] 국력 통합 화면·3D 지도 로모 효과 강화
+        APP_VERSION: '5.0.0',           // [v4.0.0] 국력 통합 화면·3D 지도 로모 효과 강화
         DATA_SCHEMA_VERSION: '2.1.3'    // 3D viewport-only territory cache
     };
     // 세션 캐시에서 schema version 을 참조할 수 있도록 전역 노출
@@ -445,9 +529,6 @@
         #newsletter-popup-overlay {
             z-index: 2147483000 !important;
         }
-        #newsletter-popup-close {
-            z-index: 2147483001 !important;
-        }
     </style>
 </head>
 <body class="app-initial-loading">
@@ -616,77 +697,18 @@
     </defs>
   </svg>
   
-  <!-- 🚀 [v2.0.5] 초기 로딩 화면 (JavaScript 실행 전부터 표시) -->
-  <style>
-    body.app-initial-loading { overflow:hidden !important; }
-    body.app-initial-loading #top-bar-container { display:none !important; }
-    body.app-initial-loading #initial-loading-screen {
-      inset:0 !important;
-      width:100vw !important;
-      height:100vh !important;
-      height:100dvh !important;
-      z-index:2147483647 !important;
-    }
-  </style>
-  <div id="initial-loading-screen" style="
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: linear-gradient(135deg, #130000 0%, #2c0a0a 100%);
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    z-index: 999999;
-    color: #f5e9d2;
-    font-family: 'Noto Serif KR', serif;
-  ">
-          <img src="/public/assets/ui/koreamanri-logo-white-horizontal.png" alt="고려만리" style="height:40px;width:auto;filter:drop-shadow(0 1px 4px rgba(0,0,0,0.6));opacity:0.93;">
-          <br>
-
-    <!-- 🎯 스피너 (상단) -->
-    <div style="
-      width: 60px;
-      height: 60px;
-      border: 5px solid rgba(212, 175, 55, 0.3);
-      border-top-color: #d4af37;
-      border-radius: 50%;
-      animation: spin 1s linear infinite;
-      margin-bottom: 28px;
-    "></div>
-
-    <!-- 🎯 프로그레스 바 -->
-    <div style="width: 400px; max-width: 80%; background: rgba(0,0,0,0.3); border-radius: 8px; overflow: hidden; height: 8px; margin-bottom: 10px;">
-      <div id="loading-progress-bar-initial" style="width: 0%; height: 100%; background: linear-gradient(90deg, #d4af37, #f5e9d2); transition: width 0.3s ease; box-shadow: 0 0 10px rgba(212, 175, 55, 0.5);"></div>
+  <!-- 초기 로딩 화면은 지도 초기화 전부터 표시한다. -->
+  <div id="initial-loading-screen">
+    <img class="initial-loading-logo" src="/public/assets/ui/koreamanri-logo-white-horizontal.png" alt="고려만리지도">
+    <div class="initial-loading-spinner" aria-hidden="true"></div>
+    <div class="initial-loading-track" aria-hidden="true">
+      <div id="loading-progress-bar-initial"></div>
     </div>
-
-    <!-- 🎯 퍼센트 표시 -->
-    <div id="loading-percentage-initial" style="font-size: 13px; color: #d4af37; margin-bottom: 16px; font-weight: bold;">0%</div>
-
-    <!-- 🎯 로딩 메시지 -->
-    <div id="loading-message-text" style="font-size:1em;margin-bottom:10px;color:#d4af37;min-height:26px;text-align:center;padding:0 20px;">
-      역사의 문을 여는 중입니다...
-    </div>
-    <style>
-      @keyframes spin {
-        to { transform: rotate(360deg); }
-      }
-    </style>
-    <!-- 앱버전 표기 -->
-    <div id="loading-screen-version" style="
-      position: absolute;
-      bottom: 16px;
-      right: 20px;
-      font-size: 11px;
-      color: rgba(212, 175, 55, 0.45);
-      font-family: monospace;
-      letter-spacing: 0.05em;
-    ">v<span id="loading-screen-version-text">4.0.0</span></div>
+    <div id="loading-percentage-initial">0%</div>
+    <div id="loading-message-text" role="status">역사의 문을 여는 중입니다...</div>
+    <div id="loading-screen-version">v<span id="loading-screen-version-text">5.0.0</span></div>
   </div>
 
-  
   <!-- 🚩 [수정] 헤더를 최상단 바와 제목 컨테이너로 분리 -->
   <div id="top-bar-container">
       <!-- 왼쪽 그룹: 햄버거 + 검색창 -->
@@ -701,7 +723,7 @@
 
           <!-- 🔍 탑바 검색창 (햄버거 바로 옆) — PC에서는 인라인, 모바일에서는 아이콘만 표시 -->
           <div id="topbar-search-box">
-              <input type="text" id="topbarSearchInput" placeholder="지명·사건·인물 검색…" autocomplete="off">
+              <input type="text" id="topbarSearchInput" aria-label="지명·사건·인물 검색" placeholder="지명·사건·인물 검색…" autocomplete="off">
               <button id="topbarSearchBtn" title="검색">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="22" y2="22"/></svg>
               </button>
@@ -734,9 +756,14 @@
               </div>
           </div>
 
-          <!-- 📜 역사기록 버튼 (모바일 탑바용 — PC에서는 숨김) -->
-          <button id="history-record-topbar-btn" title="역사 기록" aria-label="역사 기록 열기" aria-controls="map-history-panel" aria-expanded="false" style="display:none;">
+          <!-- 역사 기록 패널 열기/닫기 -->
+          <button id="history-record-topbar-btn" title="역사 기록" aria-label="역사 기록 패널" aria-controls="map-history-panel" aria-expanded="false" style="display:none;">
             <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+            <span class="history-topbar-label" aria-hidden="true">역사 기록</span>
+          </button>
+          <button type="button" id="year-detail-toggle" title="연도 상세" aria-label="연도 상세" aria-controls="year-detail-panel" aria-expanded="false">
+            <svg class="map-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 4v4m8-4v4M4 11h16m-11 4h6"/></svg>
+            <span>연도 상세</span>
           </button>
           <!-- 👑 왕 목록 버튼 (모바일 탑바용) -->
           <button id="king-list-topbar-btn" title="왕 목록" aria-label="왕 목록 열기" aria-controls="map-king-panel" aria-expanded="false" style="display:none;">
@@ -803,15 +830,8 @@
   </div>
 
   <!-- 사관청 소식 팝업 오버레이 -->
-  <div id="newsletter-popup-overlay" style="display:none; position:fixed; inset:0; z-index:10000; background:rgba(0,0,0,0.55); align-items:center; justify-content:center;">
-    <button id="newsletter-popup-close" class="app-panel-close-btn" aria-label="사관청 닫기" title="닫기" onclick="document.getElementById('newsletter-popup-overlay').style.display='none';"
-      style="display:none; position:fixed; top:12px; right:12px; z-index:10001; width:44px; height:44px; border-radius:50%; background:rgba(30,20,8,0.92); border:2px solid #c8a050; color:#f0d080; font-size:22px; line-height:1; cursor:pointer; align-items:center; justify-content:center; box-shadow:0 2px 12px rgba(0,0,0,0.6);">×</button>
-    <iframe id="newsletter-popup-iframe"
-      src=""
-      style="width:92vw; max-width:1100px; height:88vh; border:none; border-radius:12px; box-shadow:none; background:transparent;"
-      frameborder="0"
-      allowtransparency="true">
-    </iframe>
+  <div id="newsletter-popup-overlay" role="dialog" aria-modal="true" aria-label="사관청 소식" hidden>
+    <iframe id="newsletter-popup-iframe" title="사관청 소식"></iframe>
   </div>
 
   <!-- Hamburger Menu Overlay -->
@@ -877,8 +897,9 @@
       <section aria-labelledby="site-intro-heading" style="margin:10px 0 16px;padding:12px 13px;border:1px solid rgba(212,168,67,.2);border-radius:8px;background:rgba(212,168,67,.055);">
           <h2 id="site-intro-heading" style="margin:0 0 6px;color:#f5d98b;font:700 13px/1.4 'Noto Serif KR',serif;">시간으로 탐색하는 디지털 역사지도</h2>
           <p style="margin:0;color:#aeb9c4;font-size:11px;line-height:1.65;">고려만리지도는 연도와 월을 이동하며 한국과 동아시아의 국가·영토·도시·인물·사건을 한 지도에서 비교하는 역사 탐색 서비스입니다.</p>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:11px;"><a href="/about" style="color:#d4af37;">프로젝트 소개</a><a href="/guide" style="color:#8fc7e8;">이용안내</a></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:11px;"><a href="/about" style="color:#d4af37;">프로젝트 소개</a><a href="/guide" style="color:#8fc7e8;">이용안내</a><a href="/newsletter" style="color:#8fc7e8;">사관청 소식</a></div>
       </section>
+      <button type="button" id="year-detail-menu-btn" aria-controls="year-detail-panel">연도 상세 기록</button>
       <h3>화면 글자 크기</h3>
       <div class="menu-section hm-font-size-section">
           <div class="hm-font-size-row">
@@ -1346,12 +1367,6 @@
             <button id="satellite-tile-btn" style="padding: 4px 10px; font-size: 10px; background: rgba(50, 62, 76, 0.9); border: 1px solid rgba(93, 113, 133, 0.5); border-radius: 3px; color: #b0b0b0; cursor: pointer; font-weight: 500;">위성</button>
         </div>
         
-        <!-- 🚩 [추가] 타임라인 자동재생 컨트롤 — 타일 토글 좌측 -->
-        <div id="timeline-play-controls">
-            <button id="timelinePlayBtn"  class="play-ctrl-btn active" aria-label="시간 자동재생 속도 변경" title="자동재생" style="opacity:1;">▶</button>
-            <button id="timelinePauseBtn" class="play-ctrl-btn" aria-label="시간 자동재생 일시정지" title="일시정지" style="opacity:0.4;">⏸</button>
-        </div>
-
         <!-- 🚩 [추가] 지도 타일 선택 컴팩트 토글 — 지도 우측 상단 고정 -->
         <div id="map-tile-toggle-group">
             <button class="map-tile-btn active" data-tile="위성모드">위성</button>
@@ -1388,47 +1403,51 @@
         
         <!-- 🚩 [수정] 타임슬라이더: 화면 최하단에 배치 (항상 표시) -->
         <div id="timeline-control" style="position: fixed; bottom: calc(5px + var(--ad-bottom-h, 0px)); left: 0; right: 0; width: 100%; z-index: 9999; pointer-events: none; background: transparent; border-radius: 0; padding: 0;">
-            <!-- 연도 빠른 이동: 시간 조작 기능을 슬라이더와 한곳에 배치 -->
-            <div id="timeline-year-jump" aria-label="연도 빠른 이동">
-                <div class="timeline-jump-row timeline-jump-year-row">
-                    <button type="button" class="timeline-year-jump-btn" data-year-delta="-10" aria-label="10년 이전">−10</button>
-                    <button type="button" class="timeline-year-jump-btn" data-year-delta="-1" aria-label="1년 이전">−1</button>
-                    <input type="text" id="timelineJumpCurrent" value="A.D. 400" inputmode="text"
-                        aria-label="이동할 연도 직접 입력" title="예: A.D. 391 또는 B.C. 108" autocomplete="off">
-                    <button type="button" class="timeline-year-jump-btn" data-year-delta="1" aria-label="1년 이후">+1</button>
-                    <button type="button" class="timeline-year-jump-btn" data-year-delta="10" aria-label="10년 이후">+10</button>
+            <div class="timeline-toolbar">
+                <div class="timeline-date">
+                    <input type="text" id="timelineJumpCurrent" value="A.D. 391" inputmode="text"
+                        aria-label="현재 연도, 직접 입력하여 이동" title="예: A.D. 391 또는 B.C. 108" autocomplete="off">
+                    <div class="timeline-eras">
+                        <span>한국사 <strong id="timelineKoreaEra">—</strong></span>
+                        <span>중국사 <strong id="timelineChinaEra">—</strong></span>
+                    </div>
                 </div>
-                <div class="timeline-jump-row timeline-jump-month-row" aria-label="월 이동">
-                    <button type="button" class="timeline-month-jump-btn" data-month-delta="-1" aria-label="1개월 이전">‹</button>
-                    <span id="timelineJumpMonthLabel">1월</span>
-                    <button type="button" class="timeline-month-jump-btn" data-month-delta="1" aria-label="1개월 이후">›</button>
+
+                <div id="timeline-year-jump" aria-label="연월 이동과 재생">
+                    <div class="timeline-jump-row timeline-jump-year-row" aria-label="연도 이동">
+                        <button type="button" class="timeline-year-jump-btn" data-year-delta="-10" aria-label="10년 이전">−10</button>
+                        <button type="button" class="timeline-year-jump-btn" data-year-delta="-1" aria-label="1년 이전">−1</button>
+                        <button type="button" class="timeline-year-jump-btn" data-year-delta="1" aria-label="1년 이후">+1</button>
+                        <button type="button" class="timeline-year-jump-btn" data-year-delta="10" aria-label="10년 이후">+10</button>
+                    </div>
+                    <div class="timeline-jump-row timeline-jump-month-row" aria-label="월 이동">
+                        <button type="button" class="timeline-month-jump-btn" data-month-delta="-1" aria-label="1개월 이전">‹</button>
+                        <span id="timelineJumpMonthLabel">1월</span>
+                        <button type="button" class="timeline-month-jump-btn" data-month-delta="1" aria-label="1개월 이후">›</button>
+                    </div>
+                    <div class="timeline-jump-row timeline-playback">
+                        <button type="button" id="timelinePlayBtn" aria-label="자동재생" title="자동재생">▶</button>
+                        <select id="timelinePlaybackSpeed" aria-label="재생 배속" title="재생 배속">
+                            <option value="1">×1</option>
+                            <option value="2">×2</option>
+                            <option value="3">×3</option>
+                            <option value="4">×4</option>
+                        </select>
+                    </div>
                 </div>
             </div>
-            <!-- 연도 표시 (슬라이더 핸들 위에 따라다님) -->
-            <div id="slider-year-tooltip" style="position: absolute; background: rgba(0, 0, 0, 0.88); color: white; padding: 4px 12px; border-radius: 5px; font-size: 14px; font-weight: bold; pointer-events: none; opacity: 0; transition: opacity 0.2s ease; z-index: 10000; bottom: 20px; left: 50%; transform: translateX(-50%); border: 1px solid rgba(255,255,255,0.25); backdrop-filter: blur(4px);"></div>
-
-            <!-- 🚩 한국사 마커 바 (슬라이더 바로 위) -->
-            <div id="slider-korea-bar" style="position: relative; width: 100%; height: 14px; pointer-events: none; margin-bottom: 1px;"></div>
-
-            <!-- 슬라이더 + 눈금바만 블러 배경 적용 -->
-            <div style="background: rgba(8, 5, 2, 0.42); backdrop-filter: blur(5px) sepia(0.3); -webkit-backdrop-filter: blur(5px) sepia(0.3); border-radius: 4px; box-shadow: 0 -1px 8px rgba(0,0,0,0.28), inset 0 1px 0 rgba(160,120,60,0.12); padding: 3px 4px 2px; border: 1px solid rgba(100,75,30,0.22);">
-                <div id="timeline-step-row">
-                    <!-- 뒤로 1개월 버튼 -->
-                    <button id="sliderStepBack" class="slider-step-btn" title="1개월 뒤로"><svg width="7" height="12" viewBox="0 0 8 14" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M7 1L1 7L7 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-
-                    <!-- 📱 모바일 전용 연도 상시 표시 레이블 -->
-                    <div id="mobile-year-label" style="display:none; flex-shrink:0; min-width:72px; text-align:center; font-size:13px; font-weight:bold; color:#f0d080; line-height:1; pointer-events:none; text-shadow:0 1px 3px rgba(0,0,0,0.8);"></div>
-
-                    <div id="timeline-slider-wrap">
-                        <!-- 슬라이더 -->
-                        <input type="range" id="combinedSlider" min="-48000" max="24359" step="1" value="4680" style="width: 100%; background: transparent; cursor: pointer;">
-
-                        <!-- 눈금 + 중국사 마커 바 -->
-                        <div id="slider-ticks-bar" style="position: relative; width: 100%; height: 20px; pointer-events: none; margin-top: 0;"></div>
+            <div class="timeline-track">
+                <div id="timeline-slider-wrap">
+                    <div id="slider-korea-bar"></div>
+                    <div id="timeline-rail">
+                        <div class="timeline-rail-track" aria-hidden="true"></div>
+                        <div class="timeline-rail-progress" aria-hidden="true"></div>
+                        <div class="timeline-rail-thumb" aria-hidden="true"></div>
+                        <div id="slider-year-tooltip" aria-hidden="true"></div>
+                        <input type="range" id="combinedSlider" aria-label="지도 연도와 월"
+                            min="-48000" max="24359" step="1" value="4680">
                     </div>
-
-                    <!-- 앞으로 1개월 버튼 -->
-                    <button id="sliderStepFwd" class="slider-step-btn" title="1개월 앞으로"><svg width="7" height="12" viewBox="0 0 8 14" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M1 1L7 7L1 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                    <div id="slider-ticks-bar"></div>
                 </div>
             </div>
           </div>
@@ -1735,9 +1754,9 @@
             </div>
         </div>
 
-        <!-- 🦸 [추가] 영웅 관리자 패널 -->
+        <!-- 🦸 [추가] 인물 관리자 패널 -->
         <div id="heroAdminPanel">
-            <h3>🦸 영웅 관리자
+            <h3>인물 관리자
                 <button id="heroAdminCloseBtn" class="app-panel-close-btn" title="닫기" onclick="document.getElementById('heroAdminPanel').classList.remove('show'); document.getElementById('heroIllustWrap').classList.remove('open');">×</button>
             </h3>
             <div id="heroAdminPanelBody">
@@ -1755,7 +1774,7 @@
                 <div>
                 <label class="hero-admin-label">연호</label>
                 <input class="hero-admin-input" id="haEraName" placeholder="예: 영락">
-                <label class="hero-admin-label">별칭 <span style="font-weight:400;color:#7f735d;">(쉼표로 구분)</span></label>
+                <label class="hero-admin-label">별칭 <span style="font-weight:400;color:var(--workspace-muted);">(쉼표로 구분)</span></label>
                 <input class="hero-admin-input" id="haAliases" placeholder="예: 광개토왕, 광개토태왕, 담덕, 호태왕">
                 </div>
                 <div>
@@ -1790,7 +1809,7 @@
                             style="width:100%;box-sizing:border-box;"
                             oninput="heroSystem._filterFaction(this.value)">
                         <div id="haFactionResults" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:9999;
-                            max-height:160px;overflow-y:auto;background:#0e0a02;border:1px solid #7a5a1a;border-radius:0 0 4px 4px;"></div>
+                            max-height:160px;overflow-y:auto;background:#0e0a02;border:1px solid var(--workspace-border);border-radius:0 0 4px 4px;"></div>
                         <input type="hidden" id="haFaction">
                     </div>
                 </div>
@@ -1798,22 +1817,22 @@
                     <label class="hero-admin-label">세력 색상 (핀 색 — 자동/수동)</label>
                     <div style="display:flex;gap:8px;align-items:center;">
                         <input type="color" id="haFactionColor" value="#c8860a"
-                            style="width:36px;height:30px;padding:2px;background:none;border:1px solid #7a5a1a;border-radius:4px;cursor:pointer;"
+                            style="width:36px;height:30px;padding:2px;background:none;border:1px solid var(--workspace-border);border-radius:4px;cursor:pointer;"
                             oninput="document.getElementById('haFactionColorHex').value=this.value">
                         <input class="hero-admin-input" id="haFactionColorHex" placeholder="#c8860a" style="flex:1;"
                             oninput="document.getElementById('haFactionColor').value=this.value||'#c8860a'">
                     </div>
                 </div>
-                <div class="full-col" style="border:1px solid rgba(197,150,30,.38);border-radius:6px;padding:10px;background:rgba(197,150,30,.06);">
+                <div class="full-col" style="border:1px solid var(--workspace-border);border-radius:6px;padding:10px;background:rgba(112,150,190,.07);">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">
                         <div>
                             <label class="hero-admin-label" style="margin:0;">🪶 신분·소속 변화 이력</label>
-                            <div style="font-size:10px;color:#97886c;margin-top:3px;">한 인물 안에서 시대별 국적·신분·직함·당시 이름을 관리합니다.</div>
+                            <div style="font-size:10px;color:var(--workspace-muted);margin-top:3px;">한 인물 안에서 시대별 국적·신분·직함·당시 이름을 관리합니다.</div>
                         </div>
                         <button type="button" id="haCareerAddBtn" class="hero-admin-btn save" style="padding:5px 10px;white-space:nowrap;">+ 이력 추가</button>
                     </div>
                     <div id="haCareerHistoryList" style="display:grid;gap:8px;"></div>
-                    <div id="haCareerHistoryEmpty" style="padding:12px;text-align:center;color:#766a56;border:1px dashed rgba(255,255,255,.13);font-size:11px;">등록된 변화 이력이 없습니다. 기존 기본 소속과 신분이 전 기간에 적용됩니다.</div>
+                    <div id="haCareerHistoryEmpty" style="padding:12px;text-align:center;color:var(--workspace-muted);border:1px dashed rgba(255,255,255,.13);font-size:11px;">등록된 변화 이력이 없습니다. 기존 기본 소속과 신분이 전 기간에 적용됩니다.</div>
                 </div>
                 <div class="full-col">
                     <label class="hero-admin-label">인물 설명</label>
@@ -1822,7 +1841,7 @@
                         <button type="button" onmousedown="event.preventDefault();document.execCommand('italic')" title="기울임" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.18);color:#ecf0f1;padding:3px 8px;border-radius:4px;cursor:pointer;font-style:italic;font-size:12px;">I</button>
                         <button type="button" onmousedown="event.preventDefault();document.execCommand('underline')" title="밑줄" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.18);color:#ecf0f1;padding:3px 8px;border-radius:4px;cursor:pointer;text-decoration:underline;font-size:12px;">U</button>
                         <button type="button" onmousedown="event.preventDefault();insertHeroDescImage()" title="이미지 URL 삽입" style="background:rgba(180,140,80,0.15);border:1px solid rgba(180,140,80,0.4);color:#d4a843;padding:3px 8px;border-radius:4px;cursor:pointer;font-size:12px;">🖼 이미지</button>
-                        <span style="font-size:11px;color:#7a6a4a;align-self:center;margin-left:4px;">이미지 복붙(Ctrl+V) 가능</span>
+                        <span style="font-size:11px;color:var(--workspace-muted);align-self:center;margin-left:4px;">이미지 복붙(Ctrl+V) 가능</span>
                     </div>
                     <div id="haDescEditor" contenteditable="true" data-placeholder="인물 요약, 특성, 업적 등..."
                         style="min-height:90px;max-height:280px;overflow-y:auto;background:rgba(0,0,0,0.25);border:1px solid rgba(255,255,255,0.18);border-radius:5px;padding:8px 10px;color:#ecf0f1;font-size:13px;line-height:1.7;outline:none;word-break:break-word;white-space:pre-wrap;box-sizing:border-box;"
@@ -1854,8 +1873,8 @@
 
             <!-- 위치 이벤트 서브 패널 -->
             <div id="heroPosPanel">
-                <div style="font-size:12px; color:#f5c842; margin-bottom:8px;">
-                    📍 위치 이벤트 관리 — <span id="heroPosHeroName" style="color:#c8ba9a;"></span>
+                <div style="font-size:12px; color:var(--workspace-accent); margin-bottom:8px;">
+                    📍 위치 이벤트 관리 — <span id="heroPosHeroName" style="color:var(--workspace-muted);"></span>
                 </div>
                 <!-- 지명 검색으로 좌표 자동 입력 -->
                 <div style="margin-bottom:8px;">
@@ -1865,12 +1884,12 @@
                         <button type="button" id="hpPlaceSearchBtn"
                             style="padding:6px 10px;background:rgba(52,152,219,.2);border:1px solid #3498db;color:#74b9ff;border-radius:4px;cursor:pointer;font-size:11px;white-space:nowrap;">검색</button>
                     </div>
-                    <div id="hpPlaceResults" style="display:none;max-height:120px;overflow-y:auto;margin-top:4px;border:1px solid #7a5a1a;border-radius:4px;background:#120d05;"></div>
+                    <div id="hpPlaceResults" style="display:none;max-height:120px;overflow-y:auto;margin-top:4px;border:1px solid var(--workspace-border);border-radius:4px;background:var(--workspace-header);"></div>
                 </div>
                 <!-- 또는 지도에서 핀 드래그로 지정 버튼 -->
                 <div style="margin-bottom:8px;">
                     <button type="button" id="hpPickOnMapBtn"
-                        style="width:100%;padding:7px;background:rgba(197,150,30,.15);border:1px solid #7a5a1a;color:#f5c842;border-radius:4px;cursor:pointer;font-size:12px;">
+                        style="width:100%;padding:7px;background:var(--workspace-field);border:1px solid var(--workspace-border);color:var(--workspace-accent);border-radius:4px;cursor:pointer;font-size:12px;">
                         📌 지도에서 위치 클릭으로 지정
                     </button>
                 </div>
@@ -1903,7 +1922,7 @@
                         </select>
                     </div>
                     <div style="display:flex;align-items:flex-end;">
-                        <span style="font-size:10px;color:#6a5a3a;padding-bottom:6px;">지명은 검색창 값 사용</span>
+                        <span style="font-size:10px;color:var(--workspace-muted);padding-bottom:6px;">지명은 검색창 값 사용</span>
                     </div>
                 </div>
                 <div style="margin-bottom:8px;">
@@ -1919,7 +1938,7 @@
                     <button class="hero-admin-btn save" id="hpAddBtn" style="font-size:12px; padding:7px 14px;">
                         + 위치 추가
                     </button>
-                    <button type="button" id="hpEditCancelBtn" style="display:none;font-size:12px;padding:7px 14px;background:none;border:1px solid #7a5a1a;color:#a89268;border-radius:4px;cursor:pointer;">
+                    <button type="button" id="hpEditCancelBtn" style="display:none;font-size:12px;padding:7px 14px;background:none;border:1px solid var(--workspace-border);color:#a89268;border-radius:4px;cursor:pointer;">
                         수정 취소
                     </button>
                 </div>
@@ -1927,14 +1946,14 @@
             </div>
 
             <!-- 영웅 목록 테이블 -->
-            <div style="margin-top:18px; border-top:1px solid #7a5a1a; padding-top:14px;">
+            <div style="margin-top:18px; border-top:1px solid var(--workspace-border); padding-top:14px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                    <span style="font-size:12px; color:#b8960a;">등록된 영웅 목록</span>
+                    <span style="font-size:12px; color:var(--workspace-accent);">등록된 인물 목록</span>
                     <button class="hero-admin-btn save" id="heroAdminNew"
-                        style="font-size:11px; padding:5px 12px;">+ 새 영웅</button>
+                        style="font-size:11px; padding:5px 12px;">+ 새 인물</button>
                 </div>
-                <div id="heroBulkPanel" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;padding:8px 10px;border:1px solid rgba(122,90,26,.7);border-radius:6px;background:rgba(14,10,2,.72);">
-                    <span style="font-size:12px;color:#f5c842;">일괄 수정 <span id="heroBulkSelectedCount" style="color:#c8ba9a;">0명 선택</span></span>
+                <div id="heroBulkPanel" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;padding:8px 10px;border:1px solid var(--workspace-border);border-radius:6px;background:var(--workspace-header);">
+                    <span style="font-size:12px;color:var(--workspace-accent);">일괄 수정 <span id="heroBulkSelectedCount" style="color:var(--workspace-muted);">0명 선택</span></span>
                     <div style="display:flex;gap:6px;">
                         <button type="button" id="heroBulkTableOpen" class="hero-admin-btn save" style="font-size:11px;padding:4px 8px;">테이블 일괄 수정</button>
                         <button type="button" id="heroBulkClear" class="hero-admin-btn cancel" style="font-size:11px;padding:4px 8px;">선택 해제</button>
@@ -1944,7 +1963,7 @@
                     placeholder="🔍 이름·한자·연호·직함 검색..."
                     style="width:100%; box-sizing:border-box; margin-bottom:8px;"
                     oninput="heroSystem._searchAdminRows(this.value)">
-                <div id="heroAdminFilters" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;padding:8px;border:1px solid rgba(122,90,26,.45);border-radius:5px;background:rgba(14,10,2,.45);">
+                <div id="heroAdminFilters" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;padding:8px;border:1px solid var(--workspace-border);border-radius:5px;background:var(--workspace-header);">
                     <select class="hero-admin-input" id="heroAdminTypeFilter" onchange="heroSystem._applyAdminFilters()">
                         <option value="">모든 인물 유형</option>
                         <option value="king">왕</option><option value="emperor">황제</option><option value="president">대통령</option>
@@ -1964,7 +1983,7 @@
                         <button type="button" id="heroAdminFilterReset" class="hero-admin-btn cancel" style="font-size:11px;padding:4px 8px;white-space:nowrap;">초기화</button>
                     </div>
                 </div>
-                <div id="heroAdminSearchStatus" style="font-size:11px;color:#8a7a5a;margin:-2px 0 7px;min-height:15px;"></div>
+                <div id="heroAdminSearchStatus" style="font-size:11px;color:var(--workspace-muted);margin:-2px 0 7px;min-height:15px;"></div>
                 <div id="heroAdminTableWrap" style="overflow-x:auto; max-height:260px; overflow-y:auto;">
                     <table class="hero-admin-table">
                         <thead>
@@ -1978,7 +1997,7 @@
                 </div>
                 <div id="heroAdminPagination" style="display:flex;justify-content:center;align-items:center;gap:8px;margin-top:8px;">
                     <button type="button" class="hero-admin-btn cancel" id="heroAdminPrevPage" style="font-size:11px;padding:4px 10px;">이전</button>
-                    <span id="heroAdminPageInfo" style="font-size:11px;color:#c8ba9a;">1 / 1</span>
+                    <span id="heroAdminPageInfo" style="font-size:11px;color:var(--workspace-muted);">1 / 1</span>
                     <button type="button" class="hero-admin-btn cancel" id="heroAdminNextPage" style="font-size:11px;padding:4px 10px;">다음</button>
                 </div>
             </div>
@@ -1986,17 +2005,17 @@
         </div><!-- /heroAdminPanel -->
 
         <div id="heroBulkTableModal" style="display:none;position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.82);align-items:center;justify-content:center;padding:10px;box-sizing:border-box;">
-            <div style="width:calc(100vw - 20px);height:calc(100vh - 20px);height:calc(100dvh - 20px);max-width:none;max-height:none;background:#120d05;border:1px solid #7a5a1a;border-radius:8px;box-shadow:0 12px 36px rgba(0,0,0,.75);display:flex;flex-direction:column;overflow:hidden;">
-                <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid #7a5a1a;background:rgba(197,150,30,.08);">
+            <div style="width:calc(100vw - 20px);height:calc(100vh - 20px);height:calc(100dvh - 20px);max-width:none;max-height:none;background:var(--workspace-header);border:1px solid var(--workspace-border);border-radius:8px;box-shadow:0 12px 36px rgba(0,0,0,.75);display:flex;flex-direction:column;overflow:hidden;">
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--workspace-border);background:var(--workspace-header);">
                     <div>
-                        <div style="font-size:14px;color:#f5c842;font-weight:bold;">영웅 테이블 일괄 수정</div>
-                        <div id="heroBulkTableMeta" style="font-size:11px;color:#9b8a64;margin-top:2px;">0명</div>
+                        <div style="font-size:14px;color:var(--workspace-accent);font-weight:bold;">인물 테이블 일괄 수정</div>
+                        <div id="heroBulkTableMeta" style="font-size:11px;color:var(--workspace-muted);margin-top:2px;">0명</div>
                     </div>
                     <button type="button" id="heroBulkTableClose" class="app-panel-close-btn">×</button>
                 </div>
                 <div style="flex:1;overflow:auto;">
                     <table class="hero-admin-table" style="min-width:1180px;width:100%;">
-                        <thead style="position:sticky;top:0;background:#1b1205;z-index:1;">
+                        <thead style="position:sticky;top:0;background:var(--workspace-header);z-index:1;">
                             <tr>
                                 <th>국가</th><th>이름</th><th>한자</th><th>칭호</th><th>연호</th><th>유형</th><th>시작</th><th>종료</th><th>설명</th>
                             </tr>
@@ -2005,8 +2024,8 @@
                     </table>
                     <datalist id="heroBulkCountryOptions"></datalist>
                 </div>
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid #7a5a1a;">
-                    <span style="font-size:11px;color:#8a7a5a;">국가 칸에 입력하면 DB 국가명이 검색됩니다.</span>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--workspace-border);">
+                    <span style="font-size:11px;color:var(--workspace-muted);">국가 칸에 입력하면 DB 국가명이 검색됩니다.</span>
                     <div style="display:flex;gap:8px;">
                         <button type="button" class="hero-admin-btn cancel" id="heroBulkTableCancel">취소</button>
                         <button type="button" class="hero-admin-btn save" id="heroBulkTableSave">테이블 저장</button>
@@ -2550,6 +2569,54 @@
         <div class="panel-resize-handle" id="king-panel-resize-handle"></div>
     </div>
 
+    <aside id="year-detail-panel" aria-labelledby="year-detail-title" hidden>
+        <header>
+            <div><div class="year-detail-date"></div><h2 id="year-detail-title">연도 상세 기록</h2></div>
+            <div class="year-detail-controls">
+                <button type="button" data-year-step="-1" aria-label="이전 연도" title="이전 연도">‹</button>
+                <button type="button" data-year-step="1" aria-label="다음 연도" title="다음 연도">›</button>
+                <button type="button" class="year-detail-close" aria-label="연도 상세 닫기" title="닫기">×</button>
+            </div>
+        </header>
+        <div class="year-detail-body">
+            <section>
+                <h3 class="year-detail-section-title">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13.4A8 8 0 0 1 10.6 5 8 8 0 1 0 19 13.4Z"/><path d="M16 4v5m-2.5-2.5h5"/></svg>
+                    <span>천문 관측 · 자연 현상</span><small>NASA 계산 · 사서 기록</small>
+                </h3>
+                <div id="year-detail-astronomy"></div>
+                <div class="year-detail-finder">
+                    <label for="year-detail-phenomenon-filter">현상 찾기</label>
+                    <select id="year-detail-phenomenon-filter">
+                        <option value="all">전체 유형</option>
+                        <option value="eclipse">일식</option>
+                    </select>
+                    <div class="year-detail-finder-actions">
+                        <button type="button" class="year-detail-record-link" data-phenomenon-step="-1" disabled>‹ 이전 기록</button>
+                        <button type="button" class="year-detail-record-link" data-phenomenon-step="1" disabled>다음 기록 ›</button>
+                    </div>
+                    <p id="year-detail-finder-status" class="year-detail-empty" role="status"></p>
+                </div>
+            </section>
+            <section>
+                <h3 class="year-detail-section-title">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 4v4m8-4v4M4 11h16"/></svg>
+                    <span>주요 역사 사건</span>
+                </h3>
+                <p class="year-detail-note">등록 사건 우선 · 기록 유형별 월순</p>
+                <div id="year-detail-news"></div>
+            </section>
+            <section>
+                <h3 class="year-detail-section-title">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2m2-6a4 4 0 0 1 4 4v2m-5-15a3 3 0 0 1 0 6"/></svg>
+                    <span>국가 및 세력 정보</span>
+                </h3>
+                <p class="year-detail-note">선택한 월 기준 · 변동 연도 우선</p>
+                <div id="year-detail-countries"></div>
+            </section>
+        </div>
+    </aside>
+
     <!-- 🚩 한줄평 클릭 팝업 -->
     <div id="king-summary-popup"></div>
 
@@ -2596,10 +2663,10 @@
                 </div>
             </div>
             <div id="odp-tab-bar" style="display:flex; border-bottom:1px solid rgba(180,140,80,0.2); margin-bottom:10px; gap:0;">
-                <button id="odp-tab-history" onclick="odpSwitchTab('history')"
+                <button id="odp-tab-history" aria-pressed="true" onclick="odpSwitchTab('history')"
                     style="flex:1; background:none; border:none; border-bottom:2px solid #c8a850;
                            color:#c8a850; font-size:12px; padding:7px 0; cursor:pointer; font-family:inherit; font-weight:600;">📜 역사 기록</button>
-                <button id="odp-tab-nearby" onclick="window._odpOpenNearby ? window._odpOpenNearby() : odpSwitchTab('nearby')"
+                <button id="odp-tab-nearby" aria-pressed="false" onclick="window._odpOpenNearby ? window._odpOpenNearby() : odpSwitchTab('nearby')"
                     style="flex:1; background:none; border:none; border-bottom:2px solid transparent;
                            color:#5a7888; font-size:12px; padding:7px 0; cursor:pointer; font-family:inherit; font-weight:600;">🔭 주변 탐색</button>
             </div>
@@ -2693,9 +2760,9 @@
         </div>
         <!-- 편집 버튼 바 (권한 있을 때만 표시) -->
         <div class="odp-edit-bar" id="odp-edit-bar" style="display:none;">
-            <button class="odp-btn odp-btn-edit" id="odp-btn-edit" onclick="">✏️ 정보 편집</button>
-            <button class="odp-btn odp-btn-history" id="odp-btn-history" onclick="">📜 역사 기록 편집</button>
-            <button class="odp-btn odp-btn-delete" id="odp-btn-delete" onclick="" title="삭제">🗑</button>
+            <button class="odp-btn odp-btn-edit" id="odp-btn-edit" onclick="">정보 편집</button>
+            <button class="odp-btn odp-btn-history" id="odp-btn-history" onclick="">역사 기록 편집</button>
+            <button class="odp-btn odp-btn-delete" id="odp-btn-delete" onclick="" aria-label="마커 삭제" title="삭제">🗑</button>
         </div>
     </div>
 
@@ -3447,21 +3514,6 @@
                     display: none !important;
                 }
             }
-            /* 반응형: 로딩 화면 제목 폰트 크기 축소 */
-            @media (max-width: 480px) {
-                #initial-loading-screen h2 {
-                    font-size: 1.6em !important;
-                    white-space: nowrap;
-                    text-align: center;
-                }
-            }
-            @media (max-width: 360px) {
-                #initial-loading-screen h2 {
-                    font-size: 1.3em !important;
-                    white-space: nowrap;
-                    text-align: center;
-                }
-            }
         </style>
       
 
@@ -3899,7 +3951,7 @@
 <script src="/public/map-diagnostics.js?v=20261201-1"></script>
 <script src="/public/map-diagnostics-panel.js?v=20261201-1"></script>
 <script src="/public/map-edit-history.js?v=20261201-1"></script>
-<script src="/public/edit-drafts.js?v=20261130-1"></script>
+<script src="/public/edit-drafts.js?v=20261229-1"></script>
 <script src="/public/globe-point-editor.js?v=20261130-1-20261121-2"></script>
 <script src="/public/globe-drawing-tool.js?v=20261130-1-20261125-2"></script>
 <script src="/public/globe-drawing-layer.js?v=20261125-2"></script>
@@ -3910,7 +3962,7 @@
 <link rel="stylesheet" href="/public/assets/map-controls.css?v=2">
 <script src="/public/royal-lineage-navigation.js?v=2"></script>
 <script src="/public/map-memory.js?v=20261122-speed-1"></script>
-<script src="/public/assets/generated/map-scripts.2b9385b0203b.js?v=goguryeo-king-list-1-map-controls-2-royal-navigation-visible-1-country-phase-gaps-2-three-royal-lineages-2-royal-phase-navigation-1-lineage-era-20261226-1-country-suzerain-20261223-1-country-actions-20261219-1-country-close-topbar-20261219-1-goryeo-share-20261219-1-goryeo-admin-edit-20261219-1-goryeo-lineage-20261218-1-territory-save-display-20261201-1-marker-text-clarity-20261201-1-diagnostics-only-20261201-1-edit-history-20261130-1-edit-recovery-20261130-1-marker-popup-save-feedback-20261129-2-marker-description-images-20261129-1-king-country-identity-20261128-1-drawing-tool-20261125-2-night-map-local-20261029-1-river-selection-20261113-1-contribution-coordinates-20261114-1-unified-object-search-20261114-1-admin-contributor-member-picker-20261114-1-history-source-filter-1-place-types-20261114-2-history-place-visible-time-20261119-1-memory-20261121-4-river-edit-20261121-2-idle-memory-20261122-2-speed-8"></script>
+<script src="/public/assets/generated/map-scripts.2b9385b0203b.js?v=workspace-16-goguryeo-king-list-1-map-controls-2-royal-navigation-visible-1-country-phase-gaps-2-three-royal-lineages-2-royal-phase-navigation-1-lineage-era-20261226-1-country-suzerain-20261223-1-country-actions-20261219-1-country-close-topbar-20261219-1-goryeo-share-20261219-1-goryeo-admin-edit-20261219-1-goryeo-lineage-20261218-1-territory-save-display-20261201-1-marker-text-clarity-20261201-1-diagnostics-only-20261201-1-edit-history-20261130-1-edit-recovery-20261130-1-marker-popup-save-feedback-20261129-2-marker-description-images-20261129-1-king-country-identity-20261128-1-drawing-tool-20261125-2-night-map-local-20261029-1-river-selection-20261113-1-contribution-coordinates-20261114-1-unified-object-search-20261114-1-admin-contributor-member-picker-20261114-1-history-source-filter-1-place-types-20261114-2-history-place-visible-time-20261119-1-memory-20261121-4-river-edit-20261121-2-idle-memory-20261122-2-speed-8"></script>
 
   <!-- 🚩 [추가] 사관 모집 팝업 모달 -->
   <style>
@@ -4381,30 +4433,10 @@
         }, 1500);
       }
 
-      // 🚩 로그인 직후(방금 로그인한 경우) 사관청 소식 팝업 표시
       if (loginNotice && loginNotice.isFirstLogin !== true) {
-        setTimeout(function() {
-          const nlOverlay = document.getElementById('newsletter-popup-overlay');
-          const nlIframe  = document.getElementById('newsletter-popup-iframe');
-          if (nlOverlay && nlIframe) {
-            if (!nlIframe.src || !nlIframe.src.includes('newsletter.html')) {
-              nlIframe.src = 'newsletter.html?popup=1';
-            }
-            // 모바일: 전체화면 + 닫기 버튼
-            const nlCloseBtn2 = document.getElementById('newsletter-popup-close');
-            if (window.innerWidth <= 768) {
-              nlIframe.style.cssText = 'width:100vw; max-width:100vw; height:100dvh; border:none; border-radius:0; box-shadow:none; background:transparent;';
-              if (nlCloseBtn2) nlCloseBtn2.style.display = 'flex';
-            } else {
-              nlIframe.style.cssText = 'width:92vw; max-width:1100px; height:88vh; border:none; border-radius:12px; box-shadow:none; background:transparent;';
-              if (nlCloseBtn2) nlCloseBtn2.style.display = 'none';
-            }
-            nlOverlay.style.display = 'flex';
-            document.body.style.overflow = 'hidden';
-          }
-        }, 1800); // 지도 로딩 후 열리도록 약간 딜레이
+        setTimeout(() => window.openMapNewsletter?.(), 1800);
       }
-      
+
       // 닫기 버튼
       const closeBtn = document.getElementById('closeWelcomePopupBtn');
       if (closeBtn) {
@@ -4435,16 +4467,6 @@
         // 광고 iframe의 safeframe 상태 메시지는 초기 로딩 중 다량 발생하므로 로깅하지 않는다.
         if (event.data?.from !== 'adfit') {
           console.debug('📨 [메시지 수신]', event.data?.type || 'unknown');
-        }
-
-        // 🚩 [수정] nl-close: 사관청 소식 팝업 닫기 (IIFE 스코프 밖에서도 처리)
-        if (event.data && event.data.type === 'nl-close') {
-          const nlOverlay = document.getElementById('newsletter-popup-overlay');
-          const nlCloseBtn = document.getElementById('newsletter-popup-close');
-          if (nlOverlay) nlOverlay.style.display = 'none';
-          if (nlCloseBtn) nlCloseBtn.style.display = 'none';
-          document.body.style.overflow = '';
-          return;
         }
 
         if (event.data && event.data.type === 'contributionReviewed') {
@@ -4603,7 +4625,7 @@
   .mc-reply-submit-btn:hover { background:#7ab8cc; }
 </style>
 
-<script src="/public/assets/generated/map-scripts.a49f5a59f48e.js"></script>
+<script src="/public/assets/generated/map-scripts.a49f5a59f48e.js?v=marker-tabs-1"></script>
 
 <!-- ============================================================
      🎬 역사 서사 자막 (오른쪽 중앙, 스타워즈 스크롤 스타일)
@@ -5486,51 +5508,6 @@ body.guest-mode #activity-feed-panel { display: none !important; }
                 filter: drop-shadow(0 1px 4px rgba(0,0,0,0.7));
                 opacity: 0.92;">
 </div>
-
-<style>
-/* 데스크톱 역사 기록 기본 배치: 탑바 아래부터 좌하단 로고 바로 위까지 */
-@media (min-width: 968px) {
-    body:not(.force-mobile) #map-history-panel.expanded:not(.user-positioned) {
-        top: var(--history-panel-desktop-top, 46px) !important;
-        right: auto !important;
-        bottom: var(--history-panel-desktop-bottom, 230px) !important;
-        left: 0 !important;
-        width: min(372px, calc(100vw - 18px)) !important;
-        height: auto !important;
-        min-width: 0 !important;
-        min-height: 180px !important;
-        max-height: none !important;
-    }
-    body:not(.force-mobile) #history-caption-panel {
-        top: auto !important;
-        right: auto !important;
-        bottom: var(--history-caption-desktop-bottom, 112px) !important;
-        left: var(--history-caption-desktop-left, 82px) !important;
-        transform: none !important;
-        width: min(420px, calc(100vw - var(--history-caption-desktop-left, 82px) - 18px)) !important;
-    }
-}
-</style>
-<script>
-(function syncDesktopHistoryLayoutToLogo() {
-    function sync() {
-        if (window.innerWidth < 968 || document.body.classList.contains('force-mobile')) return;
-        const topbar = document.getElementById('top-bar-container');
-        const logo = document.getElementById('koreamanri-logo');
-        if (!logo) return;
-        const logoRect = logo.getBoundingClientRect();
-        const topbarBottom = topbar?.getBoundingClientRect().bottom || 46;
-        document.documentElement.style.setProperty('--history-panel-desktop-top', `${Math.round(topbarBottom)}px`);
-        document.documentElement.style.setProperty('--history-panel-desktop-bottom', `${Math.round(window.innerHeight - logoRect.top + 8)}px`);
-        document.documentElement.style.setProperty('--history-caption-desktop-left', `${Math.round(logoRect.right + 12)}px`);
-        document.documentElement.style.setProperty('--history-caption-desktop-bottom', `${Math.round(window.innerHeight - logoRect.bottom - 10)}px`);
-    }
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', sync);
-    else sync();
-    window.addEventListener('resize', sync, { passive:true });
-    window.addEventListener('load', sync, { once:true });
-})();
-</script>
 
 <!-- ✅ 좌측 하단 미니 BGM 바 --><div id="bgm-mini-bar" style="
     position: fixed;
@@ -6541,12 +6518,16 @@ window.toggleResourceBar = function(btn, forceState) {
   <link rel="stylesheet" href="/public/assets/power-integrated.css?v=1">
   <link rel="stylesheet" href="/public/assets/power-reference-ui.css?v=3">
   <link rel="stylesheet" href="/public/assets/map-vignette.css?v=4">
+  <link rel="stylesheet" href="/public/assets/map-workspace.css?v=24">
+  <script src="/public/assets/source-record-duplicates.js?v=1" defer></script>
+  <script src="/public/assets/map-year-detail.js?v=13" defer></script>
+  <script src="/public/assets/marker-history-transfer.js?v=1" defer></script>
   <script src="/public/assets/power-model.js?v=14"></script>
   <script src="/public/assets/modern-military.js?v=1"></script>
   <script src="/public/assets/power-reference-data.js?v=5"></script>
   <script src="/public/assets/national-power.js?v=41-mobile-default"></script>
   <script src="/public/assets/layer-default-extras.js?v=2-mobile-default"></script>
-  <script src="/public/assets/eclipse-layer.js?v=9-mobile-on-demand"></script>
+  <script src="/public/assets/eclipse-layer.js?v=14-year-detail"></script>
 <script src="/public/assets/quick-layers.js?v=4"></script>
 <script src="/public/assets/login-mail-notice.js?v=1"></script>
   <script src="/public/assets/contribution-3d-layer.js?v=3-style-retry"></script>

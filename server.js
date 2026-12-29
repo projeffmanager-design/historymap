@@ -4472,7 +4472,7 @@ app.get('/api/castle', async (req, res) => {  // ← async 이미 있음
 
 // GET: 앱 버전 반환 (login.html 등 외부 페이지용)
 app.get('/api/app-version', (req, res) => {
-    res.json({ version: '4.0.0' });
+    res.json({ version: '5.0.0' });
 });
 
 // GET: 모든 장수 정보 반환
@@ -5182,35 +5182,7 @@ app.delete('/api/countries/:name', verifyAdmin, async (req, res) => {
 // � NEWSLETTER (사관청 소식) API 엔드포인트
 // ----------------------------------------------------
 
-// Vercel 서버리스 환경에서는 readdirSync가 불안정하므로
-// 목록은 정적으로 정의하고, 내용은 readFileSync로 제공
-const NEWSLETTER_ISSUES = [
-    { slug: 'newsletter_2026_01_02', title: '2026년 1·2월 합본호', date: '2026-01-01' },
-    { slug: 'newsletter_2026_02',    title: '2026년 2월호',        date: '2026-02-01' },
-    { slug: 'newsletter_2026_03',    title: '2026년 3월호',        date: '2026-03-01' },
-    { slug: 'newsletter_2026_04',    title: '2026년 4월호',        date: '2026-04-16' },
-];
-
-// fs/경로 의존 없이 newsletter_data.js에 내용 직접 embed
-const { ISSUES: _NL_ISSUES, CONTENT: _NL_CONTENT } = require('./newsletter_data');
-
-// GET /api/newsletter — 목록 반환 (withContent=1 시 최신호 내용도 함께)
-app.get('/api/newsletter', (req, res) => {
-    if (req.query.withContent === '1' && _NL_ISSUES.length > 0) {
-        const latest = _NL_ISSUES[_NL_ISSUES.length - 1];
-        return res.json({ issues: _NL_ISSUES, latestSlug: latest.slug, latestContent: _NL_CONTENT[latest.slug] || '' });
-    }
-    res.json(_NL_ISSUES);
-});
-
-// GET /api/newsletter/:slug — 내용 반환 (마크다운 텍스트)
-app.get('/api/newsletter/:slug', (req, res) => {
-    const slug    = req.params.slug.replace(/[^a-zA-Z0-9_\-]/g, '');
-    const content = _NL_CONTENT[slug];
-    if (!content) return res.status(404).send('Not found');
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.send(content);
-});
+require('./lib/newsletterRoutes').registerNewsletterRoutes(app, { connectToDatabase, verifyToken, toObjectId });
 
 // ----------------------------------------------------
 // 📍 NEARBY API — 특정 좌표 반경 내 성/사료 검색
@@ -5572,11 +5544,11 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
             }
             await Promise.all(operations);
         };
-        const syncCastleHistoricalRelations = async (castle = {}) => {
+        const syncCastleHistoricalRelations = async (castle = {}, session) => {
             const castleId = String(castle._id || '');
             if (!castleId) return;
             const sourceKey = `castle:${castleId}`;
-            await collections.historicalRelations.deleteMany({ source_key: sourceKey });
+            await collections.historicalRelations.deleteMany({ source_key: sourceKey }, { session });
             const place = { type:'place', id:castleId, label:castle.name || '' };
             const operations = [];
             (Array.isArray(castle.history) ? castle.history : []).forEach((phase, phaseIndex) => {
@@ -5584,24 +5556,24 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 if (phase.country_id) {
                     const country = { type:'country', id:String(phase.country_id), label:phase.country_name || '' };
                     const key = relationKey(place, 'belonged_to', country, phaseKey);
-                    operations.push(collections.historicalRelations.updateOne({ relation_key:key }, { $set:{
+                    operations.push({ updateOne:{ filter:{ relation_key:key }, update:{ $set:{
                         relation_key:key, subject:place, predicate:'belonged_to', object:country,
                         period:{ start_year:phase.start_year, start_month:phase.start_month || 1, end_year:phase.end_year, end_month:phase.end_month || 12 },
                         context:{ key:phaseKey, castle_history_id:String(phase._id || '') }, source:'castle_history', source_key:sourceKey, updatedAt:new Date()
-                    }, $setOnInsert:{ createdAt:new Date() } }, { upsert:true }));
+                    }, $setOnInsert:{ createdAt:new Date() } }, upsert:true } });
                 }
                 (Array.isArray(phase.linked_records) ? phase.linked_records : []).forEach(linked => {
                     if (!linked?.id) return;
                     const documentEntity = { type:linked.type === 'source' ? 'source_record' : 'history_record', id:String(linked.id), label:linked.title || '' };
                     const key = relationKey(place, 'documented_in', documentEntity, phaseKey);
-                    operations.push(collections.historicalRelations.updateOne({ relation_key:key }, { $set:{
+                    operations.push({ updateOne:{ filter:{ relation_key:key }, update:{ $set:{
                         relation_key:key, subject:place, predicate:'documented_in', object:documentEntity,
                         period:{ start_year:phase.start_year, start_month:phase.start_month || 1, end_year:phase.end_year, end_month:phase.end_month || 12 },
                         context:{ key:phaseKey, castle_history_id:String(phase._id || '') }, source:'castle_history_link', source_key:sourceKey, updatedAt:new Date()
-                    }, $setOnInsert:{ createdAt:new Date() } }, { upsert:true }));
+                    }, $setOnInsert:{ createdAt:new Date() } }, upsert:true } });
                 });
             });
-            await Promise.all(operations);
+            if (operations.length) await collections.historicalRelations.bulkWrite(operations, { ordered:true, session });
         };
 
         app.get('/api/historical-relations', async (req, res) => {
@@ -10443,6 +10415,83 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
     const historyAccess=(req,res,next)=>{
         if(req.user?.isGuest||!['admin','superuser','사관','정사관','수사관'].includes(req.user?.role))return res.status(403).json({message:'편집 권한이 필요합니다.'});next();
     };
+    app.post('/api/castle/history-transfer', verifyToken, historyAccess, async (req, res) => {
+        try {
+            const { sourceId, targetId, phaseIndex, sourceRevision, targetRevision, allowOverlap } = req.body || {};
+            const fromId = toObjectId(sourceId);
+            const toId = toObjectId(targetId);
+            if (!fromId || !toId || fromId.equals(toId) || !Number.isSafeInteger(phaseIndex) || phaseIndex < 0
+                || ![sourceRevision,targetRevision].every(value => Number.isSafeInteger(value) && value >= 0)) {
+                return res.status(400).json({ message:'출발 마커, 대상 마커, 저장된 역사 기록을 확인해 주세요.' });
+            }
+            const documents = await collections.castle.find({ _id:{ $in:[fromId,toId] }, deleted:{ $ne:true } }).toArray();
+            const source = documents.find(doc => fromId.equals(doc._id));
+            const target = documents.find(doc => toId.equals(doc._id));
+            if (!source || !target) return res.status(404).json({ message:'마커를 찾을 수 없습니다.' });
+            if (editRevision(source) !== sourceRevision || editRevision(target) !== targetRevision) {
+                return res.status(409).json({ message:'마커가 변경되었습니다. 최신 마커를 다시 열어 주세요.', code:'EDIT_CONFLICT' });
+            }
+            if (target.is_label || target.is_military_flag) {
+                return res.status(400).json({ message:'장소 역사 기록을 저장할 수 있는 마커를 선택해 주세요.' });
+            }
+            const history = Array.isArray(source.history) ? source.history : [];
+            const destination = Array.isArray(target.history) ? target.history.slice() : [];
+            if (!destination.length && (target.country_id || target.built_year != null || target.destroyed_year != null)) {
+                destination.push({
+                    name:target.name, country_id:target.country_id ?? null,
+                    start_year:target.built_year ?? null, start_month:target.built_month ?? 1,
+                    end_year:target.destroyed_year ?? null, end_month:target.destroyed_month ?? 12,
+                    is_capital:!!target.is_capital, is_battle:!!target.is_battle, is_gateway:!!target.is_gateway,
+                    place_type:target.place_type || (target.is_capital ? 'capital' : target.is_battle ? 'battle' : target.is_gateway ? 'gateway' : 'normal')
+                });
+            }
+            const phase = history[phaseIndex];
+            if (!phase) return res.status(404).json({ message:'옮길 역사 기록을 찾을 수 없습니다.' });
+            if (phase._id && destination.some(entry => String(entry?._id) === String(phase._id))) {
+                return res.status(409).json({ message:'같은 기록 ID가 대상 마커에 이미 있습니다.' });
+            }
+            const point = (entry, side, fallback) => {
+                const value = entry?.[`${side}_year`];
+                if (value == null || value === '' || !Number.isInteger(Number(value))) return fallback;
+                return Number(value) * 12 + normalizeMonthValue(entry[`${side}_month`], side === 'start' ? 1 : 12) - 1;
+            };
+            const start = point(phase, 'start', -Infinity);
+            const end = point(phase, 'end', Infinity);
+            const overlap = destination.some(entry => entry && point(entry, 'start', -Infinity) <= end && point(entry, 'end', Infinity) >= start);
+            if (overlap && allowOverlap !== true) {
+                return res.status(409).json({ code:'HISTORY_PERIOD_OVERLAP', message:'대상 마커에 기간이 겹치는 기록이 있습니다.' });
+            }
+            const sourceHistory = history.filter((_, index) => index !== phaseIndex);
+            const targetHistory = [...destination];
+            const insertBefore = targetHistory.findIndex(entry => point(entry, 'start', -Infinity) > start);
+            targetHistory.splice(insertBefore < 0 ? targetHistory.length : insertBefore, 0, phase);
+            const update = (doc, nextHistory, expected) => ({
+                kind:'marker', id:String(doc._id), expected,
+                update:{$set:{
+                    history:nextHistory, lastModifiedBy:req.user.username,
+                    country_id:toObjectId(nextHistory[0]?.country_id) || nextHistory[0]?.country_id || null,
+                    built_year:nextHistory[0]?.start_year ?? null,
+                    built_month:nextHistory[0]?.start_month ?? null,
+                    destroyed_year:nextHistory[0]?.end_year ?? null,
+                    destroyed_month:nextHistory[0]?.end_month ?? null,
+                    is_capital:nextHistory.some(entry => entry?.is_capital || ['capital','hwangseong'].includes(entry?.place_type))
+                }}
+            });
+            const saved = await mapEditHistory.update([
+                update(source, sourceHistory, sourceRevision),
+                update(target, targetHistory, targetRevision)
+            ], req.user, async (result, session) => {
+                for (const { document } of result.documents) await syncCastleHistoricalRelations(document, session);
+            });
+            _castleCache = null;
+            _castleCacheTime = 0;
+            for (const { document } of saved.documents) patchCastleInStaticFile('upsert', document);
+            return res.json({ castles:saved.documents.map(item => item.document), batchId:saved.batchId });
+        } catch (error) {
+            console.error('장소 역사 기록 이동 실패:', error.message);
+            return res.status(error.status || 500).json({ message:error.status ? error.message : '장소 역사 기록을 이동하지 못했습니다.', code:error.code });
+        }
+    });
     app.get('/api/edit-history/:kind/:id',verifyToken,historyAccess,async(req,res)=>{
         try{res.json(await mapEditHistory.list(req.params.kind,req.params.id,req.query));}
         catch(error){res.status(error.status||500).json({message:error.message,code:error.code});}

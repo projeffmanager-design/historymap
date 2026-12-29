@@ -18,13 +18,13 @@
         if (tab === 'nearby') {
             historyContent.style.display = 'none';
             nearbyContent.style.display  = '';
-            if (tabHistory) { tabHistory.style.borderBottomColor = 'transparent'; tabHistory.style.color = '#5a7888'; }
-            if (tabNearby)  { tabNearby.style.borderBottomColor  = '#c8a850';     tabNearby.style.color  = '#c8a850'; }
+            tabHistory?.setAttribute('aria-pressed', 'false');
+            tabNearby?.setAttribute('aria-pressed', 'true');
         } else {
             nearbyContent.style.display  = 'none';
             historyContent.style.display = '';
-            if (tabHistory) { tabHistory.style.borderBottomColor = '#c8a850'; tabHistory.style.color = '#c8a850'; }
-            if (tabNearby)  { tabNearby.style.borderBottomColor  = 'transparent'; tabNearby.style.color  = '#5a7888'; }
+            tabHistory?.setAttribute('aria-pressed', 'true');
+            tabNearby?.setAttribute('aria-pressed', 'false');
             // 역사기록 탭으로 돌아가면 레이더 + 거리선 제거
             if (typeof clearRadarLayers === 'function') clearRadarLayers();
             if (typeof clearDistanceLine === 'function') clearDistanceLine();

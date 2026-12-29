@@ -73,8 +73,8 @@
  function browser(options){
   const document=options.document||window.document,host=options.window||window;
   const tabId=host.crypto?.randomUUID?.() || String(Date.now())+Math.random();
-  const openers=new Map();let launcher;
-  const manager=createManager({store:options.store||indexedStore(host.indexedDB),getOwner:options.getOwner,tabId,confirm:message=>host.confirm(message),onListChanged:()=>{if(launcher?.dataset.open==='true')showList();}});
+  const openers=new Map();
+  const manager=createManager({store:options.store||indexedStore(host.indexedDB),getOwner:options.getOwner,tabId,confirm:message=>host.confirm(message),onListChanged:()=>{if(document.getElementById('edit-draft-list'))showList();}});
   const begin=manager.begin;
   manager.begin=config=>{
    let bar,status,restoreButton,discardButton;
@@ -95,15 +95,14 @@
    return session;
   };
   async function showList(){
-   if(!launcher)return;launcher.dataset.open='true';let panel=document.getElementById('edit-draft-list');if(!panel){panel=document.createElement('div');panel.id='edit-draft-list';panel.style.cssText='position:fixed;bottom:115px;left:12px;width:340px;max-width:90vw;max-height:65vh;overflow:auto;padding:12px;background:#172732;border:1px solid #a58b4b;border-radius:7px;z-index:11000;color:#e1e9ec;font:13px/1.6 system-ui;';document.body.appendChild(panel);}panel.replaceChildren();
-   const heading=document.createElement('strong');heading.textContent='이 브라우저의 복구할 작업';panel.appendChild(heading);const close=document.createElement('button');close.textContent='닫기';close.onclick=()=>{panel.remove();launcher.dataset.open='false';};panel.appendChild(close);
+   let panel=document.getElementById('edit-draft-list');if(!panel){panel=document.createElement('div');panel.id='edit-draft-list';panel.style.cssText='position:fixed;bottom:115px;left:12px;width:340px;max-width:90vw;max-height:65vh;overflow:auto;padding:12px;background:#172732;border:1px solid #a58b4b;border-radius:7px;z-index:11000;color:#e1e9ec;font:13px/1.6 system-ui;';document.body.appendChild(panel);}panel.replaceChildren();
+   const heading=document.createElement('strong');heading.textContent='이 브라우저의 복구할 작업';panel.appendChild(heading);const close=document.createElement('button');close.textContent='닫기';close.type='button';close.onclick=()=>panel.remove();panel.appendChild(close);
    const note=document.createElement('p');note.textContent='이 계정과 현재 사이트의 임시본입니다. 복구해도 서버에는 자동 저장되지 않습니다.';panel.appendChild(note);
    try{const records=await manager.list();if(!panel.isConnected)return;
     if(!records.length){const empty=document.createElement('p');empty.textContent=options.getOwner()?'복구할 임시본이 없습니다.':'편집 계정으로 로그인하면 작업을 확인할 수 있습니다.';panel.appendChild(empty);}
-    records.forEach(record=>{const row=document.createElement('div');row.style.cssText='padding:8px 0;border-top:1px solid #455662';const title=document.createElement('div');title.textContent=record.title+' · '+new Date(record.updatedAt).toLocaleString('ko-KR');row.appendChild(title);const open=document.createElement('button');open.textContent='작업 열기';open.onclick=async()=>{try{const opener=openers.get(record.kind);if(!opener)throw Error('이 작업의 편집기를 먼저 열어 주세요.');await opener(record);panel.remove();launcher.dataset.open='false';}catch(error){note.textContent=error.message;}};row.appendChild(open);const remove=document.createElement('button');remove.textContent='임시본 삭제';remove.onclick=async()=>{if(!host.confirm('이 임시본을 삭제할까요? 서버 데이터는 그대로입니다.'))return;await manager.store.remove(record.key);showList();};row.appendChild(remove);panel.appendChild(row);});
+    records.forEach(record=>{const row=document.createElement('div');row.style.cssText='padding:8px 0;border-top:1px solid #455662';const title=document.createElement('div');title.textContent=record.title+' · '+new Date(record.updatedAt).toLocaleString('ko-KR');row.appendChild(title);const open=document.createElement('button');open.textContent='작업 열기';open.onclick=async()=>{try{const opener=openers.get(record.kind);if(!opener)throw Error('이 작업의 편집기를 먼저 열어 주세요.');await opener(record);panel.remove();}catch(error){note.textContent=error.message;}};row.appendChild(open);const remove=document.createElement('button');remove.textContent='임시본 삭제';remove.onclick=async()=>{if(!host.confirm('이 임시본을 삭제할까요? 서버 데이터는 그대로입니다.'))return;await manager.store.remove(record.key);showList();};row.appendChild(remove);panel.appendChild(row);});
    }catch(error){note.textContent='임시 저장소를 열지 못했습니다. 브라우저 저장 공간 설정을 확인하세요.';}
   }
-  launcher=document.createElement('button');launcher.type='button';launcher.id='edit-draft-launcher';launcher.textContent='💾 작업 복구';launcher.style.cssText='position:fixed;left:12px;bottom:76px;z-index:10010;background:#1d3341;color:#dbd3a2;border:1px solid #8c7949;border-radius:5px;padding:7px 10px;font:12px system-ui;';launcher.onclick=()=>launcher.dataset.open==='true'?(document.getElementById('edit-draft-list')?.remove(),launcher.dataset.open='false'):showList();document.body.appendChild(launcher);
   manager.register=(kind,open)=>openers.set(kind,open);manager.showList=showList;
   host.addEventListener('beforeunload',event=>{if(manager.hasPending()){manager.flushAll();event.preventDefault();event.returnValue='';}});
   host.addEventListener('pagehide',()=>manager.flushAll());document.addEventListener('visibilitychange',()=>{if(document.hidden)manager.flushAll();});
