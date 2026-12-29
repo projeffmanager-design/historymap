@@ -15598,7 +15598,10 @@ const loadingMessages = [
                 const country = getEffectiveCountryInfo(raw, year, month);
                 if (!isCountryActiveAt(country, year, month) || !country.name) return [];
                 const king = getKingByYear(country, year, month);
-                const rulers = king?.name_ko || king?.name;
+                const title = String(king?.title || '').trim().replace(/\s*[(（][^()（）]+[)）]$/, '');
+                const reignTitle = title === '장수태왕' ? '장수왕' : title;
+                const genericTitle = /^(?:왕|국왕|여왕|대왕|태왕|대제|황제|군주|칸|카간|술탄)$/.test(reignTitle);
+                const ruler = reignTitle && !genericTitle ? reignTitle : (king?.name_ko || king?.name);
                 const masters = getActiveCountrySuzerains(country, year, month);
                 const reignStart = Number(king?.start ?? king?.start_year) === year;
                 const phaseStart = Number(country.start) === year;
@@ -15606,7 +15609,7 @@ const loadingMessages = [
                 const context = [
                     phaseStart && '국가·국호 이력 시작',
                     phaseEnd && '국가·국호 이력 종료',
-                    rulers && `${rulers} ${reignStart ? '즉위 연도' : '재위'}`,
+                    ruler && `${ruler} ${reignStart ? '즉위 연도' : '재위'}`,
                     country.capital && typeof country.capital === 'string' && `수도 ${country.capital}`,
                     masters.length > 0 && `종주국 ${masters.map(master => master.name).join('·')}`
                 ].filter(Boolean).join(' · ');
