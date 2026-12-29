@@ -13942,6 +13942,8 @@ const loadingMessages = [
         rail.style.setProperty('--timeline-progress', `${Math.min(1, Math.max(0, position)) * 100}%`);
         const yearText = year < 0 ? `기원전 ${Math.abs(year)}년` : `서기 ${year}년`;
         combinedSlider.setAttribute('aria-valuetext', `${yearText} ${month}월`);
+        const tooltip = document.getElementById('slider-year-tooltip');
+        if (tooltip) tooltip.textContent = year < 0 ? yearText : `${year}년`;
     }
 
     function createSliderTicks() {
@@ -15119,7 +15121,7 @@ const loadingMessages = [
 
     // --- 6. UI 업데이트 및 이벤트 핸들러 ---
     // 🚩 [수정] updateUI 함수: year와 month 값을 직접 사용 (음수 월 방지)
-    function updateUI(year, month) {
+    function updateUI(year, month, previewOnly = false) {
       // 🚩 [수정] B.C./A.D. 형식으로 변경하고 자릿수 고정
       const era = year < 1 ? 'B.C.' : 'A.D.';
       const yearNum = Math.abs(year);
@@ -15141,6 +15143,8 @@ const loadingMessages = [
           timelineJumpMonthLabel.title = `${month}월 · ${ganjiText}`;
       }
       
+      if (previewOnly) return;
+
       // 🚩 [수정] yearInput에는 내부 연도 값 유지 (음수는 B.C.)
       yearInput.value = year;
       monthInput.value = month;
@@ -15526,7 +15530,7 @@ const loadingMessages = [
     var _historyPanelSearchDetailSequence = 0;
 
     let _mobileTimeCommitTimer = null;
-    function updateTime(year, month, cacheOnly = false) {
+    function updateTime(year, month, cacheOnly = false, forceMap = false) {
         // 🚩 [수정] yearInput, monthInput 업데이트는 updateUI에서 처리
         const totalMonths = yearMonthToTotalMonths(year, month);
         const sliderMin = parseInt(combinedSlider.min);
@@ -15536,7 +15540,7 @@ const loadingMessages = [
         } 
         
         const commitMap = () => {
-            updateMap(year, month, cacheOnly);
+            updateMap(year, month, cacheOnly, forceMap);
             // 고환경은 updateMap 안에서 이미 갱신한다. 꺼진 모바일 부가 레이어는 계산하지 않는다.
             if (!cacheOnly && (!mobileFirstPaint || layerVisibility.heatmap)
                 && typeof window._refreshPopulationForTime === 'function') window._refreshPopulationForTime(year);
@@ -15547,12 +15551,13 @@ const loadingMessages = [
             if (layerVisibility.timeline) updateTimelineScroll();
             if (layerVisibility.historyPanel || layerVisibility.captionPanel) scheduleHistoryPanelUpdate(year);
         };
-        if (mobileFirstPaint && !cacheOnly) {
+        if (mobileFirstPaint && !cacheOnly && !forceMap) {
             // 날짜를 먼저 보여주고, 연속 탭으로 건너뛴 중간 연도는 렌더링하지 않는다.
             updateUI(year, month);
             clearTimeout(_mobileTimeCommitTimer);
             _mobileTimeCommitTimer = setTimeout(commitMap, 80);
         } else {
+            if (forceMap) clearTimeout(_mobileTimeCommitTimer);
             commitMap();
             updateUI(year, month);
         }
@@ -15723,14 +15728,6 @@ const loadingMessages = [
         updatePlaybackControls(false);
     }
 
-    // 슬라이더 rAF 상태 변수 (전역 스코프에서 공유)
-    let _sliderRAF = null;
-    let _sliderLastMapYear = null;
-    let _sliderLastMapMonth = null;
-    let _sliderPendingYear = null;
-    let _sliderPendingMonth = null;
-    
-    // 🚩 [추가] 슬라이더 연도 툴팁 업데이트 함수
     // 🚩 왕목록 패널을 사관랭킹 하단에 붙이는 헬퍼
     function positionKingPanelBelowRanking() {
         requestAnimationFrame(function() {
@@ -15757,10 +15754,7 @@ const loadingMessages = [
     }
 
     function updateSliderTooltip(year, month) {
-        const tooltip = document.getElementById('slider-year-tooltip');
-        if (!tooltip) return;
         updateTimelineRail(year, month);
-        tooltip.textContent = year < 0 ? `기원전 ${Math.abs(year)}년` : `${year}년`;
     }
 
     // --- 7. 역사 기록 패널 업데이트 ---
@@ -28051,97 +28045,102 @@ kingSelect.addEventListener('change', () => {
         document.getElementById('timelinePlaybackSpeed').addEventListener('change', () => updatePlaybackControls(!!playInterval));
         updatePlaybackControls(false);
 
-        // ===== 🚩 [슬라이더 핸들러] rAF 기반 실시간 업데이트 =====
+        const timelineRail = document.getElementById('timeline-rail');
+        let timelineDrag = null;
+        let timelinePreviewFrame = null;
+        let timelineCommitFrame = null;
+        let timelineNeedsCommit = false;
+
+        function cancelTimelineCommit() {
+            if (timelineCommitFrame !== null) cancelAnimationFrame(timelineCommitFrame);
+            timelineCommitFrame = null;
+        }
+
         combinedSlider.addEventListener('input', () => {
-            const compactizeTimeLabels = () => {
-                try { timeLabelDisplay?.classList.add('compact'); } catch(e){}
-                try { document.getElementById('timeLabelDisplay-pc')?.classList.add('compact'); } catch(e){}
-                try { document.getElementById('current-year-display')?.classList.add('compact'); } catch(e){}
-            };
-            compactizeTimeLabels();
-            const totalMonths = parseInt(combinedSlider.value);
-            const { year, month } = totalMonthsToYearMonth(totalMonths);
-            updateUI(year, month);
-            updateSliderTooltip(year, month);
-            _sliderPendingYear = year;
-            _sliderPendingMonth = month;
-            if (!_sliderRAF) {
-                _sliderRAF = requestAnimationFrame(() => {
-                    _sliderRAF = null;
-                    if (_sliderLastMapYear === _sliderPendingYear && _sliderLastMapMonth === _sliderPendingMonth) return;
-                    _sliderLastMapYear = _sliderPendingYear;
-                    _sliderLastMapMonth = _sliderPendingMonth;
-                    updateMap(_sliderLastMapYear, _sliderLastMapMonth);
-                    if (typeof refreshWaterLevelOverlay === 'function') refreshWaterLevelOverlay(_sliderLastMapYear);
-                    refreshHeroPinsForTime(_sliderLastMapYear, _sliderLastMapMonth, false);
+            cancelTimelineCommit();
+            timelineNeedsCommit = true;
+            const { year, month } = totalMonthsToYearMonth(Number(combinedSlider.value));
+            updateUI(year, month, true);
+        });
+
+        function scheduleTimelineCommit() {
+            if (!timelineNeedsCommit || timelineDrag) return;
+            cancelTimelineCommit();
+            const selected = combinedSlider.value;
+            const { year, month } = totalMonthsToYearMonth(Number(selected));
+            yearInput.value = year;
+            monthInput.value = month;
+
+            // 손잡이와 날짜를 먼저 그린 뒤 최종 시점의 레이어와 상세 패널을 갱신한다.
+            timelineCommitFrame = requestAnimationFrame(() => {
+                timelineCommitFrame = requestAnimationFrame(() => {
+                    timelineCommitFrame = null;
+                    if (timelineDrag) return;
+                    timelineNeedsCommit = false;
+                    if (combinedSlider.value !== selected) return;
+                    updateTime(year, month, false, true);
                     window._refreshCountryLineageForTime?.();
                 });
-            }
-        });
-        const _removeCompactLabels = () => {
-            try { timeLabelDisplay?.classList.remove('compact'); } catch(e){}
-            try { document.getElementById('timeLabelDisplay-pc')?.classList.remove('compact'); } catch(e){}
-            try { document.getElementById('current-year-display')?.classList.remove('compact'); } catch(e){}
-            document.body.classList.remove('slider-dragging');
-            if (_sliderRAF) { cancelAnimationFrame(_sliderRAF); _sliderRAF = null; }
-            if (_sliderPendingYear !== null) {
-                updateMap(_sliderPendingYear, _sliderPendingMonth, false, true);
-                if (typeof refreshWaterLevelOverlay === 'function') refreshWaterLevelOverlay(_sliderPendingYear, true);
-                refreshHeroPinsForTime(_sliderPendingYear, _sliderPendingMonth, false);
-                checkAndDisplayEvent(_sliderPendingYear, _sliderPendingMonth);
-                scheduleHistoryPanelUpdate(_sliderPendingYear);
-                _sliderLastMapYear = _sliderPendingYear;
-                _sliderLastMapMonth = _sliderPendingMonth;
-                _sliderPendingYear = null;
-                _sliderPendingMonth = null;
-            }
-        };
-        combinedSlider.addEventListener('change', _removeCompactLabels);
+            });
+        }
+        combinedSlider.addEventListener('change', scheduleTimelineCommit, { capture: true });
 
-        // 입력값은 실제 월 단위로 유지하고, 포인터 위치만 압축된 눈금으로 환산한다.
-        const timelineRail = document.getElementById('timeline-rail');
-        let timelinePointer = null;
-        let timelinePointerStart = '';
-        function setTimelineFromPointer(event) {
-            const { left, width } = timelineRail.getBoundingClientRect();
-            if (!width) return;
-            const months = timelineRailScale().toMonths((event.clientX - left) / width);
-            if (Number(combinedSlider.value) === months) return;
-            combinedSlider.value = months;
+        function applyTimelinePreview() {
+            timelinePreviewFrame = null;
+            if (timelineDrag.months === Number(combinedSlider.value)) return;
+            combinedSlider.value = timelineDrag.months;
             combinedSlider.dispatchEvent(new Event('input', { bubbles: true }));
         }
 
+        function queueTimelinePreview(clientX) {
+            const { left, width } = timelineDrag.bounds;
+            if (!width) return;
+            timelineDrag.months = timelineDrag.scale.toMonths((clientX - left) / width);
+            if (timelinePreviewFrame === null) timelinePreviewFrame = requestAnimationFrame(applyTimelinePreview);
+        }
+
         combinedSlider.addEventListener('pointerdown', event => {
-            if (event.button !== 0 || timelinePointer !== null) return;
+            if (event.button !== 0 || timelineDrag) return;
             event.preventDefault();
             combinedSlider.focus({ preventScroll: true });
             combinedSlider.setPointerCapture(event.pointerId);
-            timelinePointer = event.pointerId;
-            timelinePointerStart = combinedSlider.value;
+            cancelTimelineCommit();
+            timelineDrag = {
+                id: event.pointerId,
+                start: combinedSlider.value,
+                months: Number(combinedSlider.value),
+                bounds: timelineRail.getBoundingClientRect(),
+                scale: timelineRailScale()
+            };
             document.body.classList.add('slider-dragging');
-            stopPlayback();
-            setTimelineFromPointer(event);
+            if (playInterval) stopPlayback();
+            queueTimelinePreview(event.clientX);
         });
         combinedSlider.addEventListener('pointermove', event => {
-            if (event.pointerId === timelinePointer) setTimelineFromPointer(event);
+            if (event.pointerId === timelineDrag?.id) queueTimelinePreview(event.clientX);
         });
+
         function finishTimelinePointer(event) {
-            if (event.pointerId !== timelinePointer) return;
-            timelinePointer = null;
-            if (combinedSlider.value !== timelinePointerStart) {
+            if (event.pointerId !== timelineDrag?.id) return;
+            if (event.type === 'pointerup') queueTimelinePreview(event.clientX);
+            if (timelinePreviewFrame !== null) {
+                cancelAnimationFrame(timelinePreviewFrame);
+                applyTimelinePreview();
+            }
+            const { start } = timelineDrag;
+            timelineDrag = null;
+            document.body.classList.remove('slider-dragging');
+            if (combinedSlider.value !== start) {
                 combinedSlider.dispatchEvent(new Event('change', { bubbles: true }));
             } else {
-                _removeCompactLabels();
+                scheduleTimelineCommit();
             }
         }
-        combinedSlider.addEventListener('pointerup', event => {
-            if (event.pointerId === timelinePointer) setTimelineFromPointer(event);
-            finishTimelinePointer(event);
-        });
+        combinedSlider.addEventListener('pointerup', finishTimelinePointer);
         combinedSlider.addEventListener('pointercancel', finishTimelinePointer);
         combinedSlider.addEventListener('lostpointercapture', finishTimelinePointer);
         combinedSlider.addEventListener('keydown', event => {
-            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
+            if (playInterval && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
                 stopPlayback();
             }
         });
@@ -30637,8 +30636,8 @@ kingSelect.addEventListener('change', () => {
 
             function refreshLayers() {
                 if (!mlMap) return;
-                // ── 재생 중이거나 슬라이더 드래그 중에는 debounce 생략, 즉시 렌더 ──
-                if (window.isPlaying || document.body.classList.contains('slider-dragging')) {
+                // 재생 중에는 다음 틱 전에 3D 레이어를 반영한다.
+                if (window.isPlaying) {
                     clearTimeout(_refreshLayersTimer);
                     _refreshLayersThrottled();
                     return;
