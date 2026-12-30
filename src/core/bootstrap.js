@@ -3,14 +3,14 @@ const HERO_CLIENT_CACHE_TTL_MS = 15 * 60 * 1000;
 const HERO_BASE_STORAGE_KEY = 'codex_hero_base_dataset_v3';
 const HERO_BASE_STORAGE_TTL_MS = 15 * 60 * 1000;
 const HERO_TYPE_IMAGE_URLS = {
-  emperor: '/public/assets/ui/hero-emperor.png',
-  king: '/public/assets/ui/hero-king.png',
-  president: '/public/assets/ui/hero-civilian.png',
-  general: '/public/assets/ui/hero-general.png',
-  civilian: '/public/assets/ui/hero-civilian.png',
-  brigand: '/public/assets/ui/hero-brigand.png',
-  khan: '/public/assets/ui/hero-khan.png',
-  hojok: '/public/assets/ui/hero-hojok.png',
+  emperor: '/public/assets/ui/hero-emperor.png?v=portrait-1',
+  king: '/public/assets/ui/hero-king.png?v=portrait-1',
+  president: '/public/assets/ui/hero-civilian.png?v=portrait-1',
+  general: '/public/assets/ui/hero-general.png?v=portrait-1',
+  civilian: '/public/assets/ui/hero-civilian.png?v=portrait-1',
+  brigand: '/public/assets/ui/hero-brigand.png?v=portrait-1',
+  khan: '/public/assets/ui/hero-khan.png?v=portrait-1',
+  hojok: '/public/assets/ui/hero-hojok.png?v=portrait-1',
 };
 const DEFAULT_HERO_IMAGE_URL = HERO_TYPE_IMAGE_URLS.general;
 // 국가 원수 유형: 현재 시점에 국가별 한 명만 기본 수도 위치에 노출한다.

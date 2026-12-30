@@ -21654,14 +21654,14 @@ const loadingMessages = [
                 }).join('')}`;
 
                 const typeImageUrls = {
-                    emperor: '/public/assets/ui/hero-emperor.png',
-                    king: '/public/assets/ui/hero-king.png',
-                    president: '/public/assets/ui/hero-civilian.png',
-                    khan: '/public/assets/ui/hero-khan.png',
-                    general: '/public/assets/ui/hero-general.png',
-                    civilian: '/public/assets/ui/hero-civilian.png',
-                    hojok: '/public/assets/ui/hero-hojok.png',
-                    brigand: '/public/assets/ui/hero-brigand.png'
+                    emperor: '/public/assets/ui/hero-emperor.png?v=portrait-1',
+                    king: '/public/assets/ui/hero-king.png?v=portrait-1',
+                    president: '/public/assets/ui/hero-civilian.png?v=portrait-1',
+                    khan: '/public/assets/ui/hero-khan.png?v=portrait-1',
+                    general: '/public/assets/ui/hero-general.png?v=portrait-1',
+                    civilian: '/public/assets/ui/hero-civilian.png?v=portrait-1',
+                    hojok: '/public/assets/ui/hero-hojok.png?v=portrait-1',
+                    brigand: '/public/assets/ui/hero-brigand.png?v=portrait-1'
                 };
                 periodEl.querySelectorAll('.cdp-figure-avatar').forEach(image => {
                     const hero = periodFigures[Number(image.dataset.figureIndex)];
@@ -23928,17 +23928,17 @@ kingSelect.addEventListener('change', () => {
     const heroSystem = (() => {
         const API = '/api';
         const HERO_TYPE_IMAGE_URLS = {
-            emperor: '/public/assets/ui/hero-emperor.png',
-            king: '/public/assets/ui/hero-king.png',
-            president: '/public/assets/ui/hero-civilian.png',
-            general: '/public/assets/ui/hero-general.png',
-            civilian: '/public/assets/ui/hero-civilian.png',
-            brigand: '/public/assets/ui/hero-brigand.png',
-            khan: '/public/assets/ui/hero-khan.png',
-            hojok: '/public/assets/ui/hero-hojok.png'
+            emperor: '/public/assets/ui/hero-emperor.png?v=portrait-1',
+            king: '/public/assets/ui/hero-king.png?v=portrait-1',
+            president: '/public/assets/ui/hero-civilian.png?v=portrait-1',
+            general: '/public/assets/ui/hero-general.png?v=portrait-1',
+            civilian: '/public/assets/ui/hero-civilian.png?v=portrait-1',
+            brigand: '/public/assets/ui/hero-brigand.png?v=portrait-1',
+            khan: '/public/assets/ui/hero-khan.png?v=portrait-1',
+            hojok: '/public/assets/ui/hero-hojok.png?v=portrait-1'
         };
         const DEFAULT_HERO_IMAGE_URL = HERO_TYPE_IMAGE_URLS.general;
-        const HERO_PANEL_DEFAULT_IMAGE_URL = '/public/assets/ui/hero-default.png';
+        const HERO_PANEL_DEFAULT_IMAGE_URL = '/public/assets/ui/hero-default.png?v=portrait-1';
         const KNOWN_HERO_TYPES = new Set(['emperor', 'king', 'president', 'general', 'civilian', 'brigand', 'khan', 'hojok']);
         const _votedSet = new Set(JSON.parse(localStorage.getItem('_heroVoted') || '[]'));
         const _worstVotedSet = new Set(JSON.parse(localStorage.getItem('_heroWorstVoted') || '[]'));
@@ -30239,14 +30239,14 @@ kingSelect.addEventListener('change', () => {
             }
 
             const _3dHeroTypeImageUrls = {
-                emperor: '/public/assets/ui/hero-emperor.png',
-                king: '/public/assets/ui/hero-king.png',
-                president: '/public/assets/ui/hero-civilian.png',
-                general: '/public/assets/ui/hero-general.png',
-                civilian: '/public/assets/ui/hero-civilian.png',
-                brigand: '/public/assets/ui/hero-brigand.png',
-                khan: '/public/assets/ui/hero-khan.png',
-                hojok: '/public/assets/ui/hero-hojok.png'
+                emperor: '/public/assets/ui/hero-emperor.png?v=portrait-1',
+                king: '/public/assets/ui/hero-king.png?v=portrait-1',
+                president: '/public/assets/ui/hero-civilian.png?v=portrait-1',
+                general: '/public/assets/ui/hero-general.png?v=portrait-1',
+                civilian: '/public/assets/ui/hero-civilian.png?v=portrait-1',
+                brigand: '/public/assets/ui/hero-brigand.png?v=portrait-1',
+                khan: '/public/assets/ui/hero-khan.png?v=portrait-1',
+                hojok: '/public/assets/ui/hero-hojok.png?v=portrait-1'
             };
             const _3dKnownHeroTypes = new Set(Object.keys(_3dHeroTypeImageUrls));
 
@@ -32672,11 +32672,14 @@ kingSelect.addEventListener('change', () => {
             // Decorations must not keep the renderer busy for an unattended session.
             let _starIdleLoop = null;
             const _memoryTrail = new MapRuntime.DiagnosticTrail({storage:window.localStorage});
-            let _lastMemoryWarning = 0;
+            const _heapPressure = new MapRuntime.HeapPressureMonitor();
             function _wakeMapDecorations(){_starIdleLoop?.wake();}
             ['pointerdown','wheel','keydown'].forEach(type=>window.addEventListener(type,_wakeMapDecorations,{passive:true}));
-            document.addEventListener('visibilitychange',()=>_starIdleLoop?.setHidden(document.hidden));
-            const _sampleMapMemory = () => {
+            document.addEventListener('visibilitychange',()=>{
+                _starIdleLoop?.setHidden(document.hidden);
+                if (document.hidden) _heapPressure.reset();
+            });
+            const _sampleMapMemory = (checkPressure = false) => {
                 const memory=performance.memory,stats=window._mapMemoryStats?.()||{};
                 const row=_memoryTrail.record({
                     heapUsed:memory?.usedJSHeapSize||0,heapLimit:memory?.jsHeapSizeLimit||0,
@@ -32687,12 +32690,22 @@ kingSelect.addEventListener('change', () => {
                     hidden:document.hidden?1:0,globe:window._is3dMode?1:0
                 });
                 if(['localhost','127.0.0.1'].includes(location.hostname))console.debug('[MapRuntime] '+JSON.stringify(row));
-                if(row.heapLimit&&row.heapUsed>Math.min(row.heapLimit*.65,1800*1024*1024)&&Date.now()-_lastMemoryWarning>5*60*1000){
-                    _lastMemoryWarning=Date.now();
-                    showToast('지도 메모리 사용량이 높습니다. 편집 내용을 저장한 뒤 새로고침해 주세요. 메뉴의 ‘메모리 진단 저장’으로 기록을 받을 수 있습니다.','warning',12000);
+                if (!checkPressure) return;
+                const busy = !!(mlMap?.isMoving() || map?.dragging?.moving?.() || window._isZooming
+                    || window.isPlaying || document.body.classList.contains('slider-dragging'));
+                const action = _heapPressure.observe(row, busy);
+                if (action === 'release') {
+                    // Keep displayed tiles, saved territory changes and edit drafts in place.
+                    _tileFeaturesMemCache.clear();
+                    _historyCountryOutlineCache.clear();
+                    _simplifiedCoordsCache.clear();
+                } else if (action === 'warn') {
+                    showToast('지도 메모리 사용량이 높게 유지됩니다. 작업 중이라면 먼저 저장해 주세요. 메뉴의 ‘메모리 진단 저장’에서 기록을 받을 수 있습니다.','warning',9000);
                 }
             };
-            const _memorySampleTimer=setInterval(_sampleMapMemory,30000);
+            setInterval(() => {
+                if (!document.hidden) _sampleMapMemory(true);
+            },30000);
             window.addEventListener('pagehide',()=>{_starIdleLoop?.setHidden(true);_sampleMapMemory();});
             window.addEventListener('pageshow',()=>_starIdleLoop?.setHidden(document.hidden));
             document.getElementById('menu-memory-report')?.addEventListener('click',()=>{

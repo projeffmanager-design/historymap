@@ -22,6 +22,33 @@
   record(numbers){const row=this.clean({...numbers,time:this.now(),session:this.session,version:this.version});this.samples.push(row);this.samples=this.samples.slice(-this.maxSamples);try{this.storage?.setItem(this.key,JSON.stringify({samples:this.samples}));}catch(_){}return row;}
   report(){return {version:this.version,samples:this.samples.map(row=>({...row}))};}
  }
+ class HeapPressureMonitor {
+  constructor() {
+   this.lastWarning = -Infinity;
+   this.reset();
+  }
+  reset() {
+   this.highSamples = 0;
+   this.cacheReleased = false;
+   this.warned = false;
+  }
+  observe({heapUsed, heapLimit, time}, busy = false) {
+   if (!heapLimit || !Number.isFinite(heapUsed) || heapUsed < heapLimit * 0.8) {
+    this.reset();
+    return null;
+   }
+   this.highSamples++;
+   if (busy || this.highSamples < 2) return null;
+   if (!this.cacheReleased) {
+    this.cacheReleased = true;
+    return 'release';
+   }
+   if (this.highSamples < 3 || this.warned || time - this.lastWarning < 5 * 60 * 1000) return null;
+   this.lastWarning = time;
+   this.warned = true;
+   return 'warn';
+  }
+ }
  // Keeps original coordinate references. Only legacy outer-ring ownership tests use this index;
  // exact click/holes and editing continue through their existing geometry validators.
  class GeometryIndex {
@@ -97,5 +124,5 @@
   record(name,ms,info={}){if(!this.enabled)return;const sample={name,ms:Math.round(ms*10)/10,...info};this.samples.push(sample);if(this.samples.length>this.maxSamples)this.samples.shift();this.emit?.(sample);}
   start(name,info={}){if(!this.enabled)return null;const start=this.now();let previous=start,done=false;return {phase:label=>{const time=this.now();this.record(name+':'+label,time-previous,info);previous=time;},finish:()=>{if(done)return;done=true;this.record(name,this.now()-start,info);}};}
  }
- return {IdleLoop,DiagnosticTrail,SpeedMetrics,GeometryIndex,canRefreshStyle,SourceDataCache,CameraGate};
+ return {IdleLoop,DiagnosticTrail,HeapPressureMonitor,SpeedMetrics,GeometryIndex,canRefreshStyle,SourceDataCache,CameraGate};
 });

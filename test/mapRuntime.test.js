@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {IdleLoop,DiagnosticTrail}=require('../public/map-runtime');
+const {IdleLoop,DiagnosticTrail,HeapPressureMonitor}=require('../public/map-runtime');
 function clock(){let now=0,id=0;const pending=new Map();return {now:()=>now,schedule(fn,ms){const key=++id;pending.set(key,{fn,at:now+ms});return key;},cancel:key=>pending.delete(key),advance(ms){const end=now+ms;for(;;){const next=[...pending].filter(([,v])=>v.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!next)break;now=next[1].at;pending.delete(next[0]);next[1].fn(now);}now=end;},pending};}
 function fixture(){const c=clock(),frames=[],renders=[];let visible=true;const loop=new IdleLoop({draw:t=>frames.push(t),wakeRender:()=>renders.push(c.now()),visible:()=>visible,now:c.now,schedule:c.schedule,unschedule:c.cancel,request:fn=>c.schedule(fn,16),cancel:c.cancel});return {c,loop,frames,renders,visible:v=>visible=v};}
 test('unattended eight-hour session stops decorations after 30 seconds and queues no more work',()=>{
@@ -28,11 +28,31 @@ test('reports retain only aggregate numeric counters and version; no names, URLs
  const trail=new DiagnosticTrail({storage:null});trail.record({heapUsed:12,user:'secret',url:'https://example.com',lat:37,lng:127,geometry:{coordinates:[1,2]}});
  const report=JSON.stringify(trail.report());assert.ok(!report.includes('secret'));assert.ok(!report.includes('example.com'));assert.ok(!report.includes('geometry'));assert.ok(!report.includes('lat'));assert.ok(!report.includes('lng'));
 });
+test('a single heap spike does not release caches or show a warning', () => {
+ const monitor = new HeapPressureMonitor();
+ const sample = (heapUsed, time) => monitor.observe({heapUsed, heapLimit:100, time});
+ assert.equal(sample(95, 30000), null);
+ assert.equal(sample(65, 60000), null);
+ assert.equal(sample(95, 90000), null);
+ assert.equal(sample(72, 120000), null);
+});
+test('ongoing heap pressure waits for interaction to end, releases caches, then warns once', () => {
+ const monitor = new HeapPressureMonitor();
+ const sample = (heapUsed, time, busy) => monitor.observe({heapUsed, heapLimit:100, time}, busy);
+ assert.equal(sample(85, 30000, true), null);
+ assert.equal(sample(90, 60000, true), null);
+ assert.equal(sample(90, 90000, false), 'release');
+ assert.equal(sample(75, 120000, false), null);
+ assert.equal(sample(90, 150000, false), null);
+ assert.equal(sample(90, 180000, false), 'release');
+ assert.equal(sample(90, 210000, false), 'warn');
+ assert.equal(sample(90, 700000, false), null);
+});
 test('main integration delegates scheduling and gates WebGL twinkle instead of an endless RAF',()=>{
  const source=fs.readFileSync(require.resolve('../public/assets/generated/map-scripts.2b9385b0203b.js'),'utf8');
  const start=source.indexOf('const drawStarBackdrop = timestamp =>'),end=source.indexOf('// 닫기 버튼 없음',start),section=source.slice(start,end);
  assert.ok(!section.includes('requestAnimationFrame(drawStarBackdrop)'));assert.match(section,/new MapRuntime.IdleLoop/);assert.match(source,/pitch < 15 \|\| !_starIdleLoop\?\.active\(\)/);
- assert.match(source,/visibilitychange.*setHidden\(document.hidden\)/);assert.match(source,/movestart',_wakeMapDecorations/);
+ assert.match(source,/visibilitychange[^;]{0,160}setHidden\(document.hidden\)/);assert.match(source,/movestart',_wakeMapDecorations/);
 });
 test('browser scheduling APIs are called with their native receiver, never the loop instance',()=>{
  const pending=[];const native=function(fn){assert.equal(this?.draw,undefined);pending.push(fn);return pending.length;};
