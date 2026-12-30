@@ -28611,6 +28611,16 @@ kingSelect.addEventListener('change', () => {
         let _heroSearchBasePromise = null;
         const _tbEscapeAttr = (value) => String(value || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const _tbEscapeHtml = (value) => String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const _tbMapResultItem = (label, sub, lat, lng) => {
+            const escapeAttr = value => _tbEscapeHtml(value).replace(/"/g, '&quot;');
+            return `<button type="button" class="topbar-result-item place-search-result"
+                data-lat="${Number(lat)}" data-lng="${Number(lng)}" data-label="${escapeAttr(label)}" data-sub="${escapeAttr(sub)}"
+                onclick="_tbGoToMapResult(this.dataset.lat,this.dataset.lng,this.dataset.label,this.dataset.sub)">
+                <span>${_tbEscapeHtml(label)}</span>
+                ${sub ? `<small>${_tbEscapeHtml(sub)}</small>` : ''}
+            </button>`;
+        };
+
         const _tbHeroYearLabel = (year) => {
             if (year === null || year === undefined || year === '' || Number.isNaN(Number(year))) return '연대 미상';
             const y = Number(year);
@@ -28826,13 +28836,9 @@ kingSelect.addEventListener('change', () => {
                 `<div style="color:${color};font-size:10px;font-weight:700;padding:6px 12px 2px;
                              letter-spacing:0.5px;opacity:0.85;">${label}</div>`;
 
-            // 결과 아이템 HTML — castleObj 있으면 역사DB 동작, 없으면 실지도 핀+flyTo
             const _tbItem = (label, sub, lat, lng, castleIdx) => {
-                const safeLabel = label.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-                const safeSub = (sub || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-                const onclickCode = castleIdx != null
-                    ? `_tbGoToCastleByIdx(${castleIdx})`
-                    : `_tbGoToMapResult(${lat},${lng},'${safeLabel}','${safeSub}')`;
+                if (castleIdx == null) return _tbMapResultItem(label, sub, lat, lng);
+                const onclickCode = `_tbGoToCastleByIdx(${castleIdx})`;
                 return `<div class="topbar-result-item" onclick="${onclickCode}" style="display:flex;flex-direction:column;gap:2px;">
                     <span>${label}</span>
                     ${sub ? `<span style="font-size:10px;color:#5a8899;">${sub}</span>` : ''}
@@ -28861,46 +28867,92 @@ kingSelect.addEventListener('change', () => {
                 });
             };
 
-            // 실지도 결과 핀 마커 (한 개만 유지)
-            let _tbMapPin = null;
-            const _tbPinIcon = L.divIcon({
-                className: '',
-                html: `<div style="
-                    width:28px;height:36px;position:relative;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.5));
-                ">
-                  <svg viewBox="0 0 28 36" xmlns="http://www.w3.org/2000/svg" width="28" height="36">
-                    <path d="M14 1C7.925 1 3 5.925 3 12c0 8.25 11 23 11 23S25 20.25 25 12C25 5.925 20.075 1 14 1z"
-                          fill="#e84545" stroke="#fff" stroke-width="1.5"/>
-                    <circle cx="14" cy="12" r="5" fill="#fff"/>
-                  </svg>
-                </div>`,
-                iconSize: [28, 36],
-                iconAnchor: [14, 36],
-                popupAnchor: [0, -38]
-            });
+            // Keep the last result when switching between the map engines.
+            let selectedPlace = null;
+            let placeSearchMarker = null;
+            const placeSearchMarkerSize = [30, 39];
 
-            // 실지도 결과 클릭 전역 핸들러
-            window._tbGoToMapResult = (lat, lng, label, sub) => {
-                document.getElementById('topbarSearchInput').value = label;
-                document.getElementById('topbarSearchResults').style.display = 'none';
+            window._syncPlaceSearchPin = () => {
+                if (!selectedPlace) return;
+                placeSearchMarker?.remove();
+                const { lat, lng, label, sub } = selectedPlace;
+                const pin = document.createElement('div');
+                pin.className = 'place-search-pin';
+                pin.innerHTML = `<svg viewBox="0 0 30 39" aria-hidden="true" focusable="false">
+                    <path class="place-search-pin-outline" d="M15 2C7.8 2 2.5 7.3 2.5 14.2c0 8.2 9.8 20.8 12.5 23.8 2.7-3 12.5-15.6 12.5-23.8C27.5 7.3 22.2 2 15 2Z"/>
+                    <circle class="place-search-pin-ring" cx="15" cy="14" r="6"/>
+                    <circle class="place-search-pin-center" cx="15" cy="14" r="2.4"/>
+                </svg>`;
+                const tag = document.createElement('span');
+                tag.className = 'place-search-pin-label';
+                tag.textContent = label;
+                pin.appendChild(tag);
 
-                // 기존 핀 제거
-                if (_tbMapPin) { map.removeLayer(_tbMapPin); _tbMapPin = null; }
-
-                // 줌 레벨: 현재보다 작으면 13으로 확대, 이미 크면 유지
-                const targetZoom = Math.max(map.getZoom(), 13);
-                if (window._is3dMode && window.mlMap3d) {
-                    // 3D 모드: MapLibre로 이동 (zoom 12 이상으로 확대)
-                    const target3dZoom = Math.max(window.mlMap3d.getZoom(), 12);
-                    window.mlMap3d.flyTo({ center: [lng, lat], zoom: target3dZoom, duration: 1200, essential: true });
+                const details = document.createElement('div');
+                details.className = 'place-search-popup-body';
+                const title = document.createElement('strong');
+                title.textContent = label;
+                details.appendChild(title);
+                if (sub) {
+                    const address = document.createElement('small');
+                    address.textContent = sub;
+                    details.appendChild(address);
                 }
-                map.flyTo([lat, lng], targetZoom, { animate: true, duration: 1.0 });
 
-                // 핀 표시 + 팝업
-                _tbMapPin = L.marker([lat, lng], { icon: _tbPinIcon, zIndexOffset: 9000 }).addTo(map);
-                const popupContent = `<div style="font-size:13px;font-weight:600;line-height:1.4;">${label}</div>`
-                    + (sub ? `<div style="font-size:11px;color:#666;margin-top:2px;">${sub.replace(/^[📍🌍]\s*/,'')}</div>` : '');
-                _tbMapPin.bindPopup(popupContent, { offset: [0, -34] }).openPopup();
+                if (window._is3dMode && window.mlMap3d && window.maplibregl) {
+                    const popup = new maplibregl.Popup({ offset: placeSearchMarkerSize[1] + 14, className: 'place-search-popup' })
+                        .setDOMContent(details);
+                    placeSearchMarker = new maplibregl.Marker({ element: pin, anchor: 'bottom', opacityWhenCovered: 0 })
+                        .setLngLat([lng, lat])
+                        .setPopup(popup)
+                        .addTo(window.mlMap3d);
+                    pin.setAttribute('aria-label', label);
+                } else {
+                    const [width, height] = placeSearchMarkerSize;
+                    const icon = L.divIcon({
+                        className: '',
+                        html: pin.outerHTML,
+                        iconSize: placeSearchMarkerSize,
+                        iconAnchor: [width / 2, height],
+                        popupAnchor: [0, -(height + 14)]
+                    });
+                    placeSearchMarker = L.marker([lat, lng], { icon, zIndexOffset: 9000, title: label }).addTo(map);
+                    placeSearchMarker.bindPopup(details, { className: 'place-search-popup' });
+                }
+            };
+
+            window._tbGoToMapResult = (lat, lng, label, sub) => {
+                if (lat == null || lng == null || String(lat).trim() === '' || String(lng).trim() === '') return;
+                const latitude = Number(lat);
+                const longitude = Number(lng);
+                if (!Number.isFinite(latitude) || Math.abs(latitude) > 90
+                    || !Number.isFinite(longitude) || Math.abs(longitude) > 180) return;
+                selectedPlace = {
+                    lat: latitude,
+                    lng: longitude,
+                    label: String(label || '검색한 위치'),
+                    sub: String(sub || '').replace(/^[📍🌍]\s*/u, '')
+                };
+                topbarSearchInput.value = selectedPlace.label;
+                topbarSearchResults.style.display = 'none';
+                const mobileSearch = document.getElementById('mobile-search-overlay');
+                if (mobileSearch?.classList.contains('open')) {
+                    mobileSearch.classList.remove('open');
+                    window.releaseAppPanel?.(mobileSearch);
+                }
+
+                window._syncPlaceSearchPin();
+                const globeMap = window._is3dMode && window.mlMap3d;
+                if (globeMap) {
+                    globeMap.flyTo({
+                        center: [longitude, latitude],
+                        zoom: Math.max(globeMap.getZoom(), 12),
+                        pitch: Math.min(globeMap.getPitch(), 45),
+                        duration: 1200
+                    });
+                } else {
+                    map.flyTo([latitude, longitude], Math.max(map.getZoom(), 13), { animate: true, duration: 1 });
+                }
             };
 
             let _tbNominatimTimer = null;
@@ -29214,11 +29266,8 @@ kingSelect.addEventListener('change', () => {
 
             // 결과 아이템
             const _mbItem = (label, sub, lat, lng, castleIdx) => {
-                const safeLabel = (label||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
-                const safeSub   = (sub||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
-                const onclickCode = castleIdx != null
-                    ? `_tbGoToCastleByIdx(${castleIdx}); document.getElementById('mobile-search-overlay').classList.remove('open');`
-                    : `_tbGoToMapResult(${lat},${lng},'${safeLabel}','${safeSub}'); document.getElementById('mobile-search-overlay').classList.remove('open');`;
+                if (castleIdx == null) return _tbMapResultItem(label, sub, lat, lng);
+                const onclickCode = `_tbGoToCastleByIdx(${castleIdx}); document.getElementById('mobile-search-overlay').classList.remove('open');`;
                 return `<div class="topbar-result-item" onclick="${onclickCode}" style="display:flex;flex-direction:column;gap:2px;">
                     <span>${label}</span>
                     ${sub ? `<span style="font-size:11px;color:#5a8899;">${sub}</span>` : ''}
@@ -32892,6 +32941,7 @@ kingSelect.addEventListener('change', () => {
                             ? (globeBasemap === 'satellite' ? 'globe-satellite' : globeBasemap)
                             : 'satellite';
                         window._is3dMode = true;
+                        window._syncPlaceSearchPin?.();
                         if (window._enter3dPopulationMode) window._enter3dPopulationMode();
                         ensureGlobeZoomControl();
                         const globeDistanceScale = new maplibregl.ScaleControl({ maxWidth: 96, unit: 'metric' });
@@ -33424,6 +33474,7 @@ kingSelect.addEventListener('change', () => {
                         mlMap.resize();
                         // 🚩 재진입 시 _is3dMode 복원 (exit3d에서 false로 설정됨)
                         window._is3dMode = true;
+                        window._syncPlaceSearchPin?.();
                         updateMapReadout();
                         if (window._enter3dPopulationMode) window._enter3dPopulationMode();
                         if (!document.getElementById('ml-nav-ctrl')) {
@@ -33502,6 +33553,7 @@ kingSelect.addEventListener('change', () => {
                 }
                 is3d = false;
                 window._is3dMode = false;
+                window._syncPlaceSearchPin?.();
                 window._historyGlobeMode = false;
                 document.body.classList.remove('night-map-mode');
                 const nightCaption = document.getElementById('night-map-caption');
