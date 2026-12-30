@@ -280,7 +280,7 @@
     fill(); document.body.append(dialog); dialog.showModal(); picker.focus();
     return close;
   }
-  const TEMPLATE = "<section id=\"goryeo-royal-lineage\" lang=\"ko\" aria-labelledby=\"grl-title\">\n  <header class=\"grl-header\">\n    <h1 id=\"grl-title\">고려 왕실 가계도</h1>\n    <div class=\"grl-period-scale\" role=\"img\" aria-label=\"918년 고려 건국부터 1392년 공양왕 폐위까지\">\n      <div class=\"grl-scale-track\" aria-hidden=\"true\"></div>\n      <div class=\"grl-scale-ticks text-small tabular-nums\" aria-hidden=\"true\"></div>\n    </div>\n  </header>\n  <nav class=\"viz-row grl-navigation\" aria-label=\"가계도와 시대 선택\"></nav>\n  <section class=\"grl-current\" aria-labelledby=\"grl-chapter\">\n    <header class=\"grl-section-head\">\n      <h2 id=\"grl-chapter\">시대별 흐름</h2>\n      <span class=\"grl-window text-small tabular-nums\"></span>\n    </header>\n    <div class=\"grl-legend text-small\" hidden>\n      <span><span class=\"grl-legend-line\"></span>부자 관계</span>\n      <span><span class=\"grl-legend-line grl-dotted\"></span>사이 세대는 상세에 표시</span>\n      <span><span class=\"grl-legend-line grl-dashed\"></span>공민왕·우왕 부계에 이견</span>\n      <span>위에서 아래로 첫 즉위 순서</span>\n    </div>\n    <div class=\"grl-head text-small\" aria-hidden=\"true\"></div>\n    <div class=\"grl-rows\"></div>\n  </section>\n  <p class=\"sr-only grl-live\" aria-live=\"polite\"></p>\n  <footer class=\"grl-sources text-small\">\n    자료\n    <a href=\"https://docs.google.com/spreadsheets/d/1x7VwStnY1xjlr4-MfWfhsqJVdWJ5zNCDJkwELTsB494/edit\" target=\"_blank\" rel=\"noopener\">고려사 정리 시트</a>\n    <span aria-hidden=\"true\">·</span>\n    <a href=\"https://db.history.go.kr/id/kr\" target=\"_blank\" rel=\"noopener\">《고려사》</a>\n    <span aria-hidden=\"true\">·</span>\n    <a href=\"https://db.history.go.kr/goryeo/itemLevelKrList.do?itemId=kr&amp;parentId=kr_091r_0010_0020&amp;types=r\" target=\"_blank\" rel=\"noopener\">신종 왕자와 후손</a>\n  </footer>\n</section>";
+  const TEMPLATE = "<section id=\"goryeo-royal-lineage\" lang=\"ko\" aria-labelledby=\"grl-title\">\n  <header class=\"grl-header\">\n    <h1 id=\"grl-title\">고려 왕실 가계도</h1>\n    <div class=\"grl-period-scale\" role=\"img\" aria-label=\"918년 고려 건국부터 1392년 공양왕 폐위까지\">\n      <div class=\"grl-scale-track\" aria-hidden=\"true\"></div>\n      <div class=\"grl-scale-ticks text-small tabular-nums\" aria-hidden=\"true\"></div>\n    </div>\n  </header>\n  <nav class=\"viz-row grl-navigation\" aria-label=\"가계도와 시대 선택\"></nav>\n  <section class=\"grl-current\" aria-labelledby=\"grl-chapter\">\n    <header class=\"grl-section-head\">\n      <h2 id=\"grl-chapter\">시대별 흐름</h2>\n      <span class=\"grl-window text-small tabular-nums\"></span>\n    </header>\n    <div class=\"grl-legend text-small\" hidden>\n      <span><span class=\"grl-legend-line\"></span>부자 관계</span>\n      <span><span class=\"grl-legend-line grl-dotted\"></span>사이 세대는 상세에 표시</span>\n      <span><span class=\"grl-legend-line grl-dashed\"></span>공민왕·우왕 부계에 이견</span>\n      <span>위에서 아래로 첫 즉위 순서</span>\n    </div>\n    <div class=\"grl-head text-small\" aria-hidden=\"true\"></div>\n    <div class=\"grl-rows\"></div>\n  </section>\n  <p class=\"sr-only grl-live\" aria-live=\"polite\"></p>\n  <footer class=\"grl-sources text-small\">\n    자료\n    <a href=\"https://db.history.go.kr/id/kr\" target=\"_blank\" rel=\"noopener\">《고려사》</a>\n    <span aria-hidden=\"true\">·</span>\n    <a href=\"https://db.history.go.kr/goryeo/itemLevelKrList.do?itemId=kr&amp;parentId=kr_091r_0010_0020&amp;types=r\" target=\"_blank\" rel=\"noopener\">신종 왕자와 후손</a>\n  </footer>\n</section>";
   function createView(root, state, options) {
   const data = state.data;
   const dynasty = options.dynasty || data.dynasty || 'goryeo';
@@ -322,8 +322,8 @@
   root.querySelector('.grl-period-scale').setAttribute('aria-label',formatYear(meta.start) + '부터 ' + formatYear(meta.end) + '까지');
   const sourceFooter = root.querySelector('.grl-sources');
   if (dynasty !== 'goryeo') {
-    const link = make('a','',meta.sourceTitle); link.href = meta.sourceUrl; link.target = '_blank'; link.rel = 'noopener';
-    sourceFooter.replaceChildren(document.createTextNode('자료 · '),link,make('p','',meta.sourceNote));
+    sourceFooter.replaceChildren(...(meta.sourceNote ? [make('p','',meta.sourceNote)] : []));
+    sourceFooter.hidden = !meta.sourceNote;
   }
   const dashed = legend.querySelector('.grl-dashed');
   dashed.parentElement.replaceChildren(dashed,document.createTextNode(dynasty === 'goryeo' ? '공민왕·우왕 부계에 이견' : '사료에 부계 이설이 있음'));
@@ -504,8 +504,8 @@
     facts.append(make("dt", "", "배우자"), spouses);
     panel.append(facts);
     if (king.reignNote) panel.append(make("p", "grl-variation text-small", king.reignNote));
-    if (king.reference) {
-      const link = make("a", "grl-reference text-small", dynasty === 'goryeo' ? '《고려사》 관련 기록' : '시트의 원문 행 보기');
+    if (king.reference && !/^https?:\/\/(?:docs\.google\.com\/spreadsheets|sheets\.google\.com)(?:[/?#]|$)/i.test(king.reference.trim())) {
+      const link = make("a", "grl-reference text-small", dynasty === 'goryeo' ? '《고려사》 관련 기록' : '관련 기록');
       link.href = king.reference;
       link.target = "_blank";
       link.rel = "noopener";

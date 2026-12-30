@@ -139,8 +139,13 @@
         const origins = ['등록 사건', '연구 기록', '원전 사료'];
         const records = [];
         const seen = new Set();
-        results.forEach((result, index) => {
-            if (result.status !== 'fulfilled' || !Array.isArray(result.value)) return;
+        const expanded = news.querySelector('.year-detail-more')?.open;
+        const activeElement = document.activeElement;
+        const focusedRecord = news.contains(activeElement) ? activeElement.dataset.newsKey : null;
+        const focusedSummary = news.contains(activeElement) && activeElement.tagName === 'SUMMARY';
+
+        for (const [index, result] of results.entries()) {
+            if (result.status !== 'fulfilled' || !Array.isArray(result.value)) continue;
             const sorted = [...result.value].sort((a, b) => (monthOf(a) || 13) - (monthOf(b) || 13));
             for (const record of sorted) {
                 const text = cleanText(record.text || record.content || record.records?.korean?.content || record.original_content || record.description);
@@ -157,20 +162,35 @@
                         ? () => openSideDetail(() => window.openLinkedHistoryRecord?.({ id:record._id, type:index === 1 ? 'history' : 'source', year, month, title:name }))
                         : null;
                 const heading = month ? `${month}월 · ${name}` : name;
-                records.push(item(heading, origin, action, text && text !== name ? shorten(text, 128) : ''));
+                const row = item(heading, origin, action, text && text !== name ? shorten(text, 128) : '');
+                row.dataset.newsKey = key;
+                records.push(row);
+                if (records.length === 18) break;
             }
-        });
-        renderList(news, records.slice(0, 18), results.some(result => result.status === 'rejected')
-            ? '일부 기록을 불러오지 못했습니다.'
-            : '등록된 사건이나 날짜가 있는 기록이 없습니다.', 2);
-        if (records.length && results.some(result => result.status === 'rejected')) {
-            news.append(node('p', '일부 출처는 불러오지 못했습니다.', 'year-detail-empty'));
+            if (records.length === 18) break;
+        }
+
+        const pending = results.some(result => result.status === 'pending');
+        const failed = results.some(result => result.status === 'rejected');
+        const emptyLabel = pending ? '불러오는 중…' : failed
+            ? '일부 기록을 불러오지 못했습니다.' : '등록된 사건이나 날짜가 있는 기록이 없습니다.';
+        renderList(news, records, emptyLabel, 2);
+        const more = news.querySelector('.year-detail-more');
+        if (more && expanded) more.open = true;
+        if (focusedSummary) more?.querySelector('summary')?.focus({ preventScroll: true });
+        if (focusedRecord) {
+            const next = records.find(row => row.dataset.newsKey === focusedRecord && row.tagName === 'BUTTON');
+            if (next?.closest('details')) more.open = true;
+            next?.focus({ preventScroll: true });
+        }
+        if (records.length && (pending || failed)) {
+            news.append(node('p', pending ? '다른 출처를 불러오는 중…' : '일부 출처는 불러오지 못했습니다.', 'year-detail-empty'));
         }
     }
 
     const naturalPhenomena = [
         ['quake', '지진', /지진|땅이 크게 흔들|地震|地動/u, ['지진','땅이 크게 흔들','地震','地動']],
-        ['flood', '홍수', /홍수|범람|큰물|침수|洪水|大水|水災|水溢/u, ['홍수','범람','큰물','침수','洪水','大水','水災','水溢']],
+        ['flood', '홍수', window.historyPhenomena.flood],
         ['locust', '메뚜기 피해', /메뚜기|황충|蝗災|[大飛]蝗|蝗食/u, ['메뚜기','황충','蝗災','大蝗','飛蝗','蝗食']],
         ['frost', '서리', /서리가.{0,12}내|서리 피해|늦서리|이른 서리|降霜|隕霜|霜殺|早霜/u, ['서리가 내','서리가 많이','서리 피해','늦서리','이른 서리','降霜','隕霜','霜殺','早霜']],
         ['drought', '가뭄', /가뭄|旱災|大旱|久旱/u, ['가뭄','旱災','大旱','久旱']],
@@ -343,9 +363,9 @@
 
     const monthPoint = (year, month) => (year > 0 ? year - 1 : year) * 12 + month - 1;
 
-    async function searchTerm(term, signal) {
+    async function searchPhenomenonRecords(query, signal) {
         const matches = [];
-        const params = new URLSearchParams({ paged:'1', q:term, limit:'100' });
+        const params = new URLSearchParams({ paged:'1', limit:'100', ...query });
         let offset = 0;
         while (true) {
             params.set('offset', String(offset));
@@ -360,13 +380,14 @@
         if (kind === 'eclipse') return window.eclipseLayer?.loadRecordMoments() || [];
         const category = naturalPhenomena.find(([id]) => id === kind);
         if (!category) return [];
-        // Query each spelling against both research records and original sources.
         const [, , pattern, terms] = category;
+        const queries = kind === 'flood' ? [{ phenomenon: kind }] : terms.map(q => ({ q }));
         const [pages, events] = await Promise.all([
-            Promise.all(terms.map(term => searchTerm(term, signal))),
+            Promise.all(queries.map(query => searchPhenomenonRecords(query, signal))),
             window.mapYearDetailData.allEvents()
         ]);
-        const filteredEvents = events.filter(event => pattern.test(String(event.text || event.title || '')));
+        const filteredEvents = events.filter(event => pattern.test(cleanText(event.title || event.event_name || event.name))
+            || pattern.test(cleanText(event.text || event.content || event.description)));
         return [...filteredEvents, ...pages.flat()];
     }
 
@@ -452,21 +473,31 @@
             })
             .catch(() => { if (current()) renderList(astronomy, [], '천문 자료를 불러오지 못했습니다.', 3); });
 
-        Promise.allSettled([
-            mapData.events(year),
-            readJson(`/api/history-by-year?year=${year}`, signal),
-            readJson(`/api/source-records?year=${year}&limit=100`, signal)
-        ]).then(results => {
+        const results = Array.from({ length: 3 }, () => ({ status: 'pending' }));
+        const requests = [
+            () => mapData.events(year),
+            () => readJson(`/api/history-by-year?year=${year}`, signal),
+            () => readJson(`/api/source-records?year=${year}&limit=100`, signal)
+        ];
+        const settle = (index, result) => {
             if (!current()) return;
-            const sources = results[2];
-            if (sources.status === 'fulfilled' && Array.isArray(sources.value) && window.sourceRecordDuplicates) {
-                const groups = window.sourceRecordDuplicates.group(sources.value);
+            if (index === 2 && result.status === 'fulfilled' && Array.isArray(result.value) && window.sourceRecordDuplicates) {
+                const groups = window.sourceRecordDuplicates.group(result.value);
                 duplicateSourceIds = new Set(groups.flatMap(group => group.duplicates.map(record => String(record._id))));
-                results[2] = { status:'fulfilled', value:groups.map(group => group.primary) };
+                result = { status: 'fulfilled', value: groups.map(group => group.primary) };
             }
-            naturalRecords = findNaturalRecords(results);
+            results[index] = result;
             renderNews(year, mapData, results);
-            if (annualAstronomy) renderAstronomy();
+            if (results.every(entry => entry.status !== 'pending')) {
+                naturalRecords = findNaturalRecords(results);
+                if (annualAstronomy) renderAstronomy();
+            }
+        };
+        requests.forEach((load, index) => {
+            Promise.resolve().then(load).then(
+                value => settle(index, { status: 'fulfilled', value }),
+                () => settle(index, { status: 'rejected' })
+            );
         });
     }
 
