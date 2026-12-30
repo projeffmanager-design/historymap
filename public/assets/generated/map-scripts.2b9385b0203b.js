@@ -2458,7 +2458,7 @@
                 const markerEl = document.createElement('div');
                 markerEl.style.cssText = 'font-size:25px;line-height:1;filter:drop-shadow(0 2px 4px #000);cursor:default;';
                 markerEl.textContent = '📍';
-                _gotoGlobeMarker = new maplibregl.Marker({ element: markerEl, anchor: 'bottom', occludedOpacity: 0 })
+                _gotoGlobeMarker = new maplibregl.Marker({ element: markerEl, anchor: 'bottom', opacityWhenCovered: 0 })
                     .setLngLat([lng, lat])
                     .setPopup(new maplibregl.Popup({ offset: 18, className: 'ml3d-popup' })
                         .setHTML(`<b>좌표 이동</b><br>위도 ${lat.toFixed(5)}<br>경도 ${lng.toFixed(5)}`))
@@ -30464,7 +30464,7 @@ kingSelect.addEventListener('change', () => {
                             window.heroSystem._showHeroToast('인물 상세 정보를 찾을 수 없습니다.');
                         }
                     });
-                    const mk = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -1], occludedOpacity: 0 })
+                    const mk = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -1], opacityWhenCovered: 0 })
                         .setLngLat(resolvedLngLats[index] || entry.baseLngLat)
                         .addTo(mlMap);
                     _3dHeroMarkers.push(mk);
@@ -32009,7 +32009,7 @@ kingSelect.addEventListener('change', () => {
                             }
                         }
                     });
-                    const mk = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, 6], occludedOpacity: 0 })
+                    const mk = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, 6], opacityWhenCovered: 0 })
                         .setLngLat([c.lng, c.lat]).addTo(_m);
                     if (c.is_label) {
                         el.dataset.ml3dLabelType = c.label_type || 'place';
@@ -32148,15 +32148,14 @@ kingSelect.addEventListener('change', () => {
                         labelEl.innerHTML = countryLabelHtml;
                         labelEl._historyCountryLabelHtml = countryLabelHtml;
                         labelEl._historyCountryLabelKey = labelContentKey;
-                        const mk = new maplibregl.Marker({ element: labelEl, anchor: 'bottom', offset: [0, 0], occludedOpacity: 0 })
+                        const mk = new maplibregl.Marker({ element: labelEl, anchor: 'bottom', offset: [0, 0], opacityWhenCovered: 0 })
                             .setLngLat([labelLng, labelLat]).addTo(_m);
                         _3dMarkersMap.set(lblKey, mk);
                         _3dMarkers.push(mk);
                     });
                 }
 
-                // ── behind-globe culling: 카메라 뒤쪽 마커 숨기기 ──
-                // map.project()가 반환하는 y좌표가 음수(=하늘/지구 뒤)면 숨김
+                // 화면과 지표면을 벗어난 HTML 마커를 숨긴다.
                 const _cullCanvas = _m.getCanvas();
 
                 // 두 LngLat 사이 거리(km) — Haversine 간이 계산
@@ -32193,7 +32192,7 @@ kingSelect.addEventListener('change', () => {
                     if(!_m.getTerrain?.()&&!cameraChanged)return;
 
                     const sidePad = _mobile3dPerformance ? 80 : 300; // 좌우/아래 화면 밖 여유
-                    const topCut  = -60;  // 위(하늘/지구 뒤): 거의 허용 안 함
+                    const topCut = -60;
 
                     // ── 거리 페이드: zoom에 따라 가시 반경(km) 결정 ──
                     const _z = _m.getZoom();
@@ -32224,11 +32223,8 @@ kingSelect.addEventListener('change', () => {
                     _3dMarkers.forEach(mk => {
                         const markerLngLat = mk.getLngLat();
                         const pt = _m.project(markerLngLat);
-                        // 전장 효과 마커는 연기가 위로 올라오므로 컬링을 더 관대하게
-                        const isBattleFx = mk.getElement().classList.contains('ml3d-battle-wrap');
-                        const effectiveTopCut = isBattleFx ? topCut - 40 : topCut;
-                        // 화면 좌표만 보면 지구 반대편 점도 엣지 부근에 투영될 수 있다.
-                        // 중심점과의 구면 내적이 0 이하이면 가시 반구 밖이므로 숨긴다.
+                        const el = mk.getElement();
+                        const isBattleFx = el.classList.contains('ml3d-battle-wrap');
                         let behindGlobe = false;
                         if (_globeHemisphereCull) {
                             const markerLatRad = markerLngLat.lat * Math.PI / 180;
@@ -32238,12 +32234,17 @@ kingSelect.addEventListener('change', () => {
                             // 엣지에서 큰 깃발 그림이 먼저 삐져나오지 않도록 약간 안쪽에서 자른다.
                             behindGlobe = hemisphereDot < _horizonDot;
                         }
-                        const hidden = behindGlobe || pt.y < effectiveTopCut
-                            || pt.x < -sidePad || pt.x > cw + sidePad
-                            || pt.y > ch + sidePad;
-                        const el = mk.getElement();
+                        const effectiveTopCut = isBattleFx ? topCut - 40 : topCut;
+                        const outsideViewport = !Number.isFinite(pt.x) || !Number.isFinite(pt.y)
+                            || pt.y < effectiveTopCut || pt.x < -sidePad || pt.x > cw + sidePad || pt.y > ch + sidePad;
+                        // 높은 틸트에서는 화면 안에도 하늘이 들어온다. 지형 인자 없이 투영의
+                        // 지평선을 검사해 마커마다 프레임버퍼를 추가로 읽지 않는다.
+                        const hidden = behindGlobe || outsideViewport
+                            || (_pitch >= 60 && _m.transform?.isPointOnMapSurface?.(pt) === false);
                         const nextVisibility = hidden ? 'hidden' : '';
                         if (el.style.visibility !== nextVisibility) el.style.visibility = nextVisibility;
+                        if (hidden) return;
+
                         // ── 깊이 정렬: pitch 뷰에서 화면 아래쪽(=카메라에 가까운 곳)이 앞에 오도록
                         // priority 가중치(국가명=3, 수도=2, 일반=1)를 z-index 오프셋으로 반영
                         const priority = parseInt(el.dataset.ml3dPriority || '1', 10);
@@ -32251,24 +32252,22 @@ kingSelect.addEventListener('change', () => {
                         const nextZ = String(depthZ);
                         if (el.style.zIndex !== nextZ) el.style.zIndex = nextZ;
 
-                        // ── 거리 페이드: 마커 전체(텍스트+아이콘) 흐리게 ──
-                        if (!_mobile3dPerformance && !isBattleFx && _pitchFactor > 0.1) {
+                        // 거리 페이드는 내부에 적용해 MapLibre의 가림 투명도를 덮어쓰지 않는다.
+                        if (_mobile3dPerformance || isBattleFx || priority >= 3) return;
+                        const visual = el.firstElementChild;
+                        if (!visual) return;
+                        let opacity = '';
+                        if (_pitchFactor > 0.1) {
                             const dist = _haverDist(_bottomCenter.lng, _bottomCenter.lat, markerLngLat.lng, markerLngLat.lat);
-                            let opacity = 1;
+                            let visibility = 1;
                             if (dist >= _maxDistKm) {
-                                opacity = 0;
+                                visibility = 0;
                             } else if (dist > _fadeStartKm) {
-                                opacity = 1 - ((dist - _fadeStartKm) / (_maxDistKm - _fadeStartKm));
+                                visibility = 1 - ((dist - _fadeStartKm) / (_maxDistKm - _fadeStartKm));
                             }
-                            // pitch가 낮을수록 페이드 효과 감소 (탑다운 시 모두 표시)
-                            const finalOpacity = 1 - (1 - opacity) * _pitchFactor;
-                            el.style.opacity = finalOpacity.toFixed(3);
-                            // 국가명 라벨(priority=3)은 항상 선명하게 유지
-                            if (priority >= 3) el.style.opacity = '';
-                        } else if (!isBattleFx) {
-                            // pitch 낮으면 투명도 초기화
-                            el.style.opacity = '';
+                            opacity = (1 - (1 - visibility) * _pitchFactor).toFixed(3);
                         }
+                        if (visual.style.opacity !== opacity) visual.style.opacity = opacity;
                     });
                 };
                 _m.on('render', _3dRenderListener);
