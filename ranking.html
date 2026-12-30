@@ -3217,6 +3217,8 @@
             #ranking-adfit-left { left: 20px; }
         }
     </style>
+<link rel="stylesheet" href="/public/assets/historian-ranks.css?v=2">
+<script src="/public/assets/historian-ranks.js?v=1"></script>
 </head>
 <body>
     <!-- 🚩 [추가] 팝업 전용 헤더 -->
@@ -3873,9 +3875,9 @@
             const position = auth.isGuest
                 ? ''
                 : normalizePosition(String(auth.position || localStorage.getItem('lastKnownPosition') || '').trim());
-            userEl.textContent = isCompact
-                ? `${username}님`
-                : `${position ? `${position} ` : ''}${username}님`;
+            userEl.replaceChildren();
+            if (!isCompact && position) userEl.append(window.HistorianRanks.render(position), ' ');
+            userEl.append(username + '님');
             userEl.title = auth.isGuest ? `${username} (게스트)` : username;
             const shouldLogin = auth.isGuest || !auth.username;
             authLabel.textContent = shouldLogin ? '로그인' : '로그아웃';
@@ -4158,7 +4160,7 @@
                     row.innerHTML = `
                         <td style="font-weight:bold;color:#f1c40f;">${user.rank || (index + 1)}</td>
                         <td style="font-weight:bold;${isCurrentUser ? 'color:#f1c40f;' : ''}">${user.username}${isCurrentUser ? ' 👑' : ''}${badge}</td>
-                        <td style="font-weight:bold;color:#e67e22;">${normalizePosition(user.position) || getDetailedPosition(user.score || 0)}</td>
+                        <td style="font-weight:bold;color:#e67e22;">${window.HistorianRanks.render(user.position || getDetailedPosition(user.score || 0)).outerHTML}</td>
                         <td style="text-align:right;">${user.approvedByCount || 0}</td>
                         <td style="text-align:right;">${user.approvalScore || 0}</td>
                         <td style="text-align:right;">${nonSubmitScore}</td>
@@ -4340,7 +4342,7 @@
                 const isCurrentUser = currentUsername && user.username === currentUsername;
                 const userClass = isCurrentUser ? 'current-user' : '';
                 row.className = `officer-rank-row ${userClass}`.trim();
-                const displayPosition = normalizePosition(user.position) || getDetailedPosition(user.score || 0);
+                const displayPosition = user.position || getDetailedPosition(user.score || 0);
 
                 const submittedScore = (user.totalCount || 0) * 3;
                 const votesScore = (user.totalVotes || 0) * 1;
@@ -4354,7 +4356,7 @@
                 row.innerHTML = `
                     <td class="officer-rank ${rankClass} ${userClass}">${displayRank}</td>
                     <td class="officer-name ${userClass}">${user.username}${isCurrentUser ? ' 👑' : ''}</td>
-                    <td class="officer-position ${userClass}">${displayPosition}</td>
+                    <td class="officer-position ${userClass}">${window.HistorianRanks.render(displayPosition).outerHTML}</td>
                     <td class="officer-metric officer-submitted ${userClass}">${submittedScore}<small>(${user.totalCount || 0}건)</small></td>
                     <td class="officer-metric officer-recommended ${userClass}">${votesScore}<small>(${user.totalVotes || 0}회)</small></td>
                     <td class="officer-metric officer-participation ${userClass}">${voteParticipationScore}<small>(${voteParticipationCount}회)</small></td>

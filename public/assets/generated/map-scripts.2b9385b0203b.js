@@ -13603,6 +13603,12 @@ const loadingMessages = [
           if (topbarAncientMapsDropdown.parentNode !== document.body) {
               document.body.appendChild(topbarAncientMapsDropdown);
           }
+          const closeAncientMapsDropdown = () => {
+              if (!topbarAncientMapsDropdown.hasAttribute('data-open')) return;
+              if (topbarAncientMapsDropdown.hidePopover && topbarAncientMapsDropdown.matches(':popover-open')) topbarAncientMapsDropdown.hidePopover();
+              topbarAncientMapsDropdown.removeAttribute('data-open');
+              topbarAncientMapsBtn.setAttribute('aria-expanded', 'false');
+          };
           // 탑바 버튼 호버 효과
           topbarAncientMapsBtn.onmouseover = () => {
               topbarAncientMapsBtn.style.color = '#f0e8d0';
@@ -13647,8 +13653,7 @@ const loadingMessages = [
               
               // 클릭 이벤트
               listItem.addEventListener('click', () => {
-                  // 드롭다운 닫기
-                  topbarAncientMapsDropdown.style.display = 'none';
+                  closeAncientMapsDropdown();
                   openAncientMap(mapInfo);
               });
               
@@ -13658,28 +13663,30 @@ const loadingMessages = [
           // 탑바 버튼 클릭 이벤트
           topbarAncientMapsBtn.addEventListener('click', (e) => {
               e.stopPropagation();
-              const isVisible = topbarAncientMapsDropdown.style.display === 'block';
-              if (isVisible) {
-                  topbarAncientMapsDropdown.style.display = 'none';
-              } else {
-                  // 드롭다운이 높은 탑바 뒤에 가려지지 않도록 탑바 하단을 기준으로 배치
-                  const btnRect = topbarAncientMapsBtn.getBoundingClientRect();
-                  const topbarRect = document.getElementById('top-bar-container')?.getBoundingClientRect();
-                  const dropdownTop = Math.max(btnRect.bottom, topbarRect?.bottom || 0) + 2;
-                  topbarAncientMapsDropdown.style.position = 'fixed';
-                  topbarAncientMapsDropdown.style.top = dropdownTop + 'px';
-                  topbarAncientMapsDropdown.style.right = (window.innerWidth - btnRect.right) + 'px';
-                  topbarAncientMapsDropdown.style.left = 'auto';
-                  topbarAncientMapsDropdown.style.display = 'block';
+              if (topbarAncientMapsDropdown.hasAttribute('data-open')) {
+                  closeAncientMapsDropdown();
+                  return;
               }
+              const btnRect = topbarAncientMapsBtn.getBoundingClientRect();
+              const topbarRect = document.getElementById('top-bar-container')?.getBoundingClientRect();
+              topbarAncientMapsDropdown.style.top = (Math.max(btnRect.bottom, topbarRect?.bottom || 0) + 2) + 'px';
+              topbarAncientMapsDropdown.style.right = Math.max(8, window.innerWidth - btnRect.right) + 'px';
+              topbarAncientMapsDropdown.setAttribute('data-open', '');
+              topbarAncientMapsDropdown.showPopover?.();
+              topbarAncientMapsBtn.setAttribute('aria-expanded', 'true');
           });
-          
-          // 외부 클릭 시 탑바 드롭다운 닫기
           document.addEventListener('click', (e) => {
               if (!topbarAncientMapsBtn.contains(e.target) && !topbarAncientMapsDropdown.contains(e.target)) {
-                  topbarAncientMapsDropdown.style.display = 'none';
+                  closeAncientMapsDropdown();
               }
           });
+          document.addEventListener('keydown', (e) => {
+              if (e.key === 'Escape' && topbarAncientMapsDropdown.hasAttribute('data-open')) {
+                  closeAncientMapsDropdown();
+                  topbarAncientMapsBtn.focus();
+              }
+          });
+          window.addEventListener('resize', closeAncientMapsDropdown);
       }
       
       // 🚩 [삭제됨] 지도 버튼 컨테이너에 클릭 전파 방지 적용 (컨테이너 삭제됨)
@@ -27290,8 +27297,16 @@ kingSelect.addEventListener('change', () => {
                 console.warn('⚠️ 게스트 로그인 요청 오류:', e);
             }
         }
+        let loginNotice = null;
         if (token) {
             currentUser = parseJwt(token);
+            try {
+                loginNotice = JSON.parse(sessionStorage.getItem('_loginNotice') || 'null');
+            } catch (_) {}
+            if (loginNotice?.username !== currentUser?.username) loginNotice = null;
+            if (currentUser && !currentUser.isGuest && !loginNotice && !getRememberedPosition(currentUser)) {
+                rememberPosition(currentUser, currentUser.position, false);
+            }
             console.log('👤 currentUser 설정 완료:', {
                 role: currentUser?.role || 'unknown',
                 isGuest: !!currentUser?.isGuest
@@ -27356,9 +27371,9 @@ kingSelect.addEventListener('change', () => {
             display.dataset.position = position || '';
             const isMobileTopbar = document.body.classList.contains('force-mobile')
                 || window.matchMedia('(max-width: 967px)').matches;
-            display.textContent = isMobileTopbar
-                ? `${currentUser.username}님`
-                : `${position ? `${position} ` : ''}${currentUser.username}님`;
+            display.replaceChildren();
+            if (!isMobileTopbar && position) display.append(window.HistorianRanks.render(position), ' ');
+            display.append(currentUser.username + '님');
         }
         window.addEventListener('resize', () => {
             const display = document.getElementById('usernameDisplay');
@@ -27421,191 +27436,66 @@ kingSelect.addEventListener('change', () => {
         
         // 🚩 [추가] 승급 축하 효과 표시 함수
         function showPromotionEffect(oldPosition, newPosition) {
-            // 승급 여부 확인 (이전 직급과 다르고, 더 높은 직급인 경우)
-            // 고려 사관 통합 18단계 직급표 (종9품→정1품)
-            const positionOrder = [
-                '종9품 수분권지(修分權知)', '정9품 정자(正字)', '종8품 검열(檢閱)', '정8품 주서(注書)',
-                '종7품 직문한(直文翰)', '정7품 수찬(修撰)',
-                '종6품 기거도위(起居都尉)', '정6품 기거랑(起居郞)', '종5품 기거사(起居舍)', '정5품 기거주(起居注)',
-                '종4품 시강학사(侍講學士)', '정4품 사관수찬(史館修撰)', '종3품 직수찬관(直修撰官)', '정3품 수찬관(修撰官)',
-                '종2품 동수국사(同修國史)', '정2품 수국사(修國史)', '종1품 판사관사(判史館事)', '정1품 감수국사(監修國史)'
-            ];
-            
-            const oldIndex = positionOrder.indexOf(oldPosition);
-            const newIndex = positionOrder.indexOf(newPosition);
-            
-            // 🚩 [수정] 이미 이 승급 알림을 표시한 적이 있으면 다시 보여주지 않음 (1회만 표시)
-            const shownKey = `promotionShown_${newPosition}`;
-            if (localStorage.getItem(shownKey)) {
-                return;
-            }
-            
-            if (newIndex > oldIndex && oldIndex !== -1) {
-                // 승급 알림을 표시했음을 기록 (1회 표시 보장)
-                localStorage.setItem(shownKey, '1');
-                // 승급 효과 오버레이 생성
-                const overlay = document.createElement('div');
-                overlay.id = 'promotionOverlay';
-                overlay.innerHTML = `
-                    <div class="promotion-content">
-                        <div class="promotion-icon">🎊</div>
-                        <div class="promotion-title">승급을 축하드립니다!</div>
-                        <div class="promotion-rank">
-                            <span class="old-rank">${oldPosition}</span>
-                            <span class="arrow">➜</span>
-                            <span class="new-rank">${newPosition}</span>
+            const ranks = window.HistorianRanks;
+            const oldLevel = ranks.level(oldPosition);
+            const newLevel = ranks.level(newPosition);
+            if (oldLevel < 0 || newLevel <= oldLevel) return;
+
+            if (document.getElementById('promotionOverlay')) return;
+
+            const dialog = document.createElement('dialog');
+            dialog.id = 'promotionOverlay';
+            dialog.className = 'promotion-dialog';
+            dialog.setAttribute('aria-labelledby', 'promotionTitle');
+            dialog.setAttribute('aria-describedby', 'promotionMessage');
+            dialog.innerHTML = `
+                <div class="promotion-ceremony">
+                    <h2 id="promotionTitle" class="promotion-title">승급을 축하드립니다!</h2>
+                </div>
+                <div class="promotion-panel">
+                    <div class="promotion-rank">
+                        <div class="promotion-previous">
+                            <span class="promotion-rank-label">이전 직급</span>
+                            <strong></strong>
                         </div>
-                        <div class="promotion-message">새로운 권한이 부여되었습니다</div>
-                        <button class="promotion-close" onclick="closePromotionEffect()">확인</button>
+                        <span class="promotion-arrow" aria-hidden="true">➜</span>
+                        <div class="promotion-current">
+                            <span class="promotion-rank-label">새 직급</span>
+                            <strong></strong>
+                        </div>
                     </div>
-                `;
-                overlay.style.cssText = `
-                    position: fixed;
-                    top: 0;
-                    left: 0;
-                    width: 100%;
-                    height: 100%;
-                    background: rgba(0, 0, 0, 0.85);
-                    display: flex;
-                    justify-content: center;
-                    align-items: center;
-                    z-index: 10000;
-                    animation: fadeIn 0.5s ease;
-                `;
-                
-                // 스타일 추가
-                const style = document.createElement('style');
-                style.textContent = `
-                    @keyframes fadeIn {
-                        from { opacity: 0; }
-                        to { opacity: 1; }
-                    }
-                    @keyframes scaleIn {
-                        from { transform: scale(0.5); opacity: 0; }
-                        to { transform: scale(1); opacity: 1; }
-                    }
-                    @keyframes glow {
-                        0%, 100% { box-shadow: 0 0 20px rgba(243, 156, 18, 0.5); }
-                        50% { box-shadow: 0 0 40px rgba(243, 156, 18, 0.8), 0 0 60px rgba(230, 126, 34, 0.5); }
-                    }
-                    @keyframes float {
-                        0%, 100% { transform: translateY(0); }
-                        50% { transform: translateY(-10px); }
-                    }
-                    @keyframes confetti {
-                        0% { transform: translateY(-100vh) rotate(0deg); opacity: 1; }
-                        100% { transform: translateY(100vh) rotate(720deg); opacity: 0; }
-                    }
-                    .promotion-content {
-                        background: linear-gradient(145deg, #2c3e50, #34495e);
-                        border: 3px solid #f39c12;
-                        border-radius: 20px;
-                        padding: 40px 60px;
-                        text-align: center;
-                        animation: scaleIn 0.5s ease, glow 2s ease-in-out infinite;
-                    }
-                    .promotion-icon {
-                        font-size: 80px;
-                        animation: float 2s ease-in-out infinite;
-                    }
-                    .promotion-title {
-                        font-size: 2em;
-                        color: #f39c12;
-                        margin: 20px 0;
-                        font-weight: bold;
-                        text-shadow: 0 0 20px rgba(243, 156, 18, 0.5);
-                    }
-                    .promotion-rank {
-                        font-size: 1.5em;
-                        margin: 30px 0;
-                        display: flex;
-                        justify-content: center;
-                        align-items: center;
-                        gap: 20px;
-                    }
-                    .old-rank {
-                        color: #bdc3c7;
-                        text-decoration: line-through;
-                    }
-                    .arrow {
-                        color: #27ae60;
-                        font-size: 1.5em;
-                        animation: float 1s ease-in-out infinite;
-                    }
-                    .new-rank {
-                        color: #f39c12;
-                        font-weight: bold;
-                        font-size: 1.3em;
-                        text-shadow: 0 0 10px rgba(243, 156, 18, 0.5);
-                    }
-                    .promotion-message {
-                        color: #ecf0f1;
-                        margin: 20px 0;
-                        font-size: 1.1em;
-                    }
-                    .promotion-close {
-                        background: linear-gradient(135deg, #f39c12, #e67e22);
-                        color: #1a1a2e;
-                        border: none;
-                        padding: 15px 40px;
-                        font-size: 1.2em;
-                        font-weight: bold;
-                        border-radius: 30px;
-                        cursor: pointer;
-                        margin-top: 20px;
-                        transition: all 0.3s ease;
-                    }
-                    .promotion-close:hover {
-                        transform: scale(1.05);
-                        box-shadow: 0 5px 20px rgba(243, 156, 18, 0.5);
-                    }
-                    .confetti {
-                        position: fixed;
-                        width: 10px;
-                        height: 10px;
-                        top: 0;
-                        animation: confetti 3s linear forwards;
-                        z-index: 10001;
-                    }
-                `;
-                document.head.appendChild(style);
-                document.body.appendChild(overlay);
-                
-                // 컨페티 효과 추가
-                const colors = ['#f39c12', '#e74c3c', '#3498db', '#2ecc71', '#9b59b6', '#1abc9c'];
-                for (let i = 0; i < 50; i++) {
-                    const confetti = document.createElement('div');
-                    confetti.className = 'confetti';
-                    confetti.style.left = Math.random() * 100 + 'vw';
-                    confetti.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
-                    confetti.style.animationDelay = Math.random() * 2 + 's';
-                    confetti.style.animationDuration = (Math.random() * 2 + 2) + 's';
-                    document.body.appendChild(confetti);
-                    
-                    // 3초 후 제거
-                    setTimeout(() => confetti.remove(), 5000);
-                }
-                
-                // 효과음 (옵션)
-                try {
-                    const audio = new Audio('data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdH2Onp6hk4N1bHSAkZ+sraabj394eYWRnqyztK6kkYB2dX+Ok6CwubmwnpOHfHZ7iJOdrLa5t6qckoiAeoKMl6KvuLu1qp6TiYF8gYyXo6+4u7WqnpOJgXyCjJeir7i7taqek4mBfIKMl6OvuLu1qp6TiYF8goyXoq+4u7WqnpOJgXyCjJeir7i7taqek4mBfIKMl6KvuLu1qp6TiYF8goyXoq+4u7WqnpOJgXyCjJejr7i7taqek4mBfIKMl6KvuLu1');
-                    audio.volume = 0.3;
-                    audio.play().catch(() => {});
-                } catch (e) {}
-                
-                // localStorage에 현재 직급 저장
-                localStorage.setItem('lastKnownPosition', newPosition);
-            }
+                    <p id="promotionMessage">새 직급이 적용되었습니다.</p>
+                    <form method="dialog">
+                        <button type="submit" class="promotion-confirm" autofocus>확인</button>
+                    </form>
+                </div>
+            `;
+            dialog.querySelector('.promotion-previous strong').append(ranks.render(oldPosition));
+            dialog.querySelector('.promotion-current strong').append(ranks.render(newPosition));
+            dialog.addEventListener('close', () => dialog.remove(), { once: true });
+            document.body.appendChild(dialog);
+            dialog.showModal();
         }
-        
-        // 🚩 [추가] 승급 효과 닫기 함수
+
         window.closePromotionEffect = function() {
-            const overlay = document.getElementById('promotionOverlay');
-            if (overlay) {
-                overlay.style.animation = 'fadeOut 0.3s ease';
-                setTimeout(() => overlay.remove(), 300);
-            }
+            document.getElementById('promotionOverlay')?.close();
         };
+
+        function historianPositionKey(user) {
+            return 'historianLastPosition:' + (user.userId || user._id || user.id || user.username);
+        }
+
+        function getRememberedPosition(user) {
+            return localStorage.getItem(historianPositionKey(user));
+        }
+
+        function rememberPosition(user, position, notify = true) {
+            if (!position || user.isGuest || window.HistorianRanks.level(position) < 0) return;
+            const previous = getRememberedPosition(user);
+            localStorage.setItem(historianPositionKey(user), position);
+            // 구버전 탭의 표시 캐시와 분리한다. 승급 비교에는 계정별 직급만 사용한다.
+            if (notify && previous) showPromotionEffect(previous, position);
+        }
 
         // 🚩 [추가] 탑바 사용자 정보 실시간 업데이트 함수
         // 🚀 [최적화] 중복 호출 방지 캐시 추가
@@ -27656,121 +27546,52 @@ kingSelect.addEventListener('change', () => {
                     console.log('⚡ 게스트 사용자 - 직급 비노출');
                 } else {
                     // 로컬 스토리지에서 캐시된 정보 사용
-                    const cachedPosition = localStorage.getItem('lastKnownPosition') || currentUser.position || '백성';
+                    const cachedPosition = getRememberedPosition(currentUser) || currentUser.position || '백성';
                     renderTopbarUsername(cachedPosition);
                     console.log('⚡ 캐시된 정보로 즉시 UI 렌더링:', cachedPosition);
                 }
             }
             
-            try {
-                // 사용자 상세와 랭킹은 서로 독립적이므로 네트워크 왕복을 겹친다.
-                // 게스트는 기존처럼 랭킹을 요청하지 않는다.
-                const rankingsPromise = currentUser.isGuest
-                    ? Promise.resolve([])
-                    : fetch('/api/rankings').then(response => {
-                        if (!response.ok) throw new Error(`rankings HTTP ${response.status}`);
-                        return response.json();
-                    });
-                // 🚩 [추가] 서버에서 최신 사용자 정보 가져오기 (백그라운드)
-                console.log('📡 /api/user/me 호출 중... (백그라운드)');
-                const userResponse = await fetch('/api/user/me', {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-                if (userResponse.ok) {
-                    const latestUserInfo = await userResponse.json();
-                    console.debug('👤 최신 사용자 정보 조회 완료:', { role: latestUserInfo?.role || 'unknown' });
-                    // currentUser 업데이트 (DB 직급 반영)
-                    if (latestUserInfo.position) {
-                        currentUser.position = latestUserInfo.position;
-                        console.log('✅ currentUser.position 업데이트:', currentUser.position);
-                    }
-                }
-                
-                // 게스트 사용자는 직급/랭킹 정보를 노출하지 않음
-                if (currentUser.isGuest) {
-                    if (usernameDisplay) renderTopbarUsername();
-                    // 게스트: 로그인 버튼만 표시, 로그아웃 버튼 숨김
-                    const loginBtn = document.getElementById('topbar-login-btn');
-                    const logoutBtn = document.getElementById('topbar-logout-btn');
-                    if (loginBtn) loginBtn.style.display = 'inline-flex';
-                    if (logoutBtn) logoutBtn.style.display = 'none';
-                    syncHamburgerAuthButtons(true, true);
-                    return;
-                }
+            const user = currentUser;
+            const requestToken = token;
+            if (!user.isGuest) {
+                const readJson = async (url, options) => {
+                    const response = await fetch(url, options);
+                    return response.ok ? response.json() : null;
+                };
+                const [profile, rankingResponse] = await Promise.all([
+                    readJson('/api/user/me', { headers: { Authorization: 'Bearer ' + requestToken } }).catch(() => null),
+                    readJson('/api/rankings').catch(() => null)
+                ]);
+                if (token !== requestToken || currentUser !== user) return;
 
-                console.log('📡 /api/rankings 병렬 호출 결과 대기 중...');
-                const rankings = await rankingsPromise;
-                console.log(`📊 랭킹 데이터: ${Array.isArray(rankings) ? rankings.length : 0}명`);
-
-                // 현재 사용자의 랭킹 데이터 찾기
-                const userRanking = rankings.find(ranking => ranking.username === currentUser.username);
-                console.debug('👤 사용자 랭킹 조회:', { found: !!userRanking });
-
-                if (!usernameDisplay) {
-                    console.warn('⚠️ usernameDisplay 요소를 찾을 수 없음');
-                    return;
+                const ranking = Array.isArray(rankingResponse)
+                    ? rankingResponse.find(entry => entry.username === user.username)
+                    : null;
+                const loginPosition = loginNotice?.position;
+                const designated = (profile?.designated_rank || profile?.designated_position) && profile.position;
+                const rankPosition = ranking?.position || (ranking ? calculateRealtimePosition(ranking) : null);
+                const freshPosition = designated || rankPosition || profile?.position || loginPosition;
+                const previousPosition = getRememberedPosition(user);
+                // 재상급의 경쟁 임명은 랭킹에서 확정한다. 장애 중 일반 직급으로 덮으면
+                // 다음 성공 요청을 승급으로 잘못 판단한다.
+                const awaitingMinisterRank = !designated && !ranking && /^(정|종)[12]품/.test(previousPosition || '');
+                if (freshPosition && !awaitingMinisterRank) {
+                    user.position = normalizePosition(freshPosition);
+                    rememberPosition(user, user.position, !loginNotice?.isFirstLogin);
+                    loginNotice = null;
                 }
-
-                if (userRanking) {
-                    // 🚩 [수정] DB 직급이 있으면 우선 사용, 없으면 실시간 계산
-                    // admin이 수동으로 직급을 부여한 경우 DB 직급 우선
-                    let displayPosition;
-                    if (currentUser.position && currentUser.position !== '백성' && currentUser.position !== '수분권지') {
-                        // DB에 저장된 직급이 있으면 우선 사용 (품계 정규화 포함)
-                        displayPosition = normalizePosition(currentUser.position);
-                        console.log('🏅 DB 직급 사용:', displayPosition);
-                    } else {
-                        // DB 직급이 없거나 기본값이면 실시간 계산
-                        displayPosition = calculateRealtimePosition(userRanking);
-                        console.log('🏅 실시간 직급 계산:', displayPosition);
-                    }
-                    
-                    // 🚩 [추가] 승급 체크 - 이전 직급과 비교
-                    const lastKnownPosition = localStorage.getItem('lastKnownPosition');
-                    if (lastKnownPosition && lastKnownPosition !== displayPosition) {
-                        showPromotionEffect(lastKnownPosition, displayPosition);
-                    }
-                    
-                    // 로컬 스토리지에 현재 직급 저장 (직급이 변경되었거나 처음 저장하는 경우)
-                    // lastKnownPosition이 직급표에 없는 구버전 값이어도 항상 최신 직급으로 갱신
-                    localStorage.setItem('lastKnownPosition', displayPosition);
-                    
-                    // 탑바 업데이트
-                    renderTopbarUsername(displayPosition);
-                    console.log('✅ 탑바 업데이트 완료');
-                } else {
-                    // 랭킹 데이터가 없는 경우 기본값 사용
-                    console.log('⚠️ 랭킹 데이터 없음, 기본값 사용');
-                    const defaultPosition = normalizePosition(currentUser.position || '백성');
-                    renderTopbarUsername(defaultPosition);
-                    localStorage.setItem('lastKnownPosition', defaultPosition);
-                }
-
-                // 🚩 [추가] 로그인 상태: 로그아웃 버튼 표시, 로그인 버튼 숨김
-                const _loginBtn = document.getElementById('topbar-login-btn');
-                const _logoutBtn = document.getElementById('topbar-logout-btn');
-                if (_loginBtn) _loginBtn.style.display = 'none';
-                if (_logoutBtn) _logoutBtn.style.display = 'inline-flex';
-                syncHamburgerAuthButtons(true, false);
-                
-                // 🚀 [최적화] 마지막 업데이트 시간 기록
-                lastUserInfoUpdate = Date.now();
-                console.log('✅ 사용자 정보 업데이트 완료 (캐시 갱신)');
-                
-            } catch (error) {
-                console.error('❌ 탑바 사용자 정보 업데이트 실패:', error);
-                // 오류 시 캐시된 값 또는 기본값 사용
-                if (usernameDisplay) {
-                    const cachedPosition = normalizePosition(localStorage.getItem('lastKnownPosition') || currentUser.position || '백성');
-                    renderTopbarUsername(cachedPosition);
-                }
-                // 오류 발생해도 로그인 상태이므로 로그아웃 버튼 표시
-                const _errLoginBtn = document.getElementById('topbar-login-btn');
-                const _errLogoutBtn = document.getElementById('topbar-logout-btn');
-                if (_errLoginBtn) _errLoginBtn.style.display = 'none';
-                if (_errLogoutBtn) _errLogoutBtn.style.display = 'inline-flex';
-                syncHamburgerAuthButtons(true, !!currentUser?.isGuest);
+                renderTopbarUsername((awaitingMinisterRank ? previousPosition : user.position) || previousPosition || '백성');
+            } else {
+                renderTopbarUsername();
             }
+
+            const loginBtn = document.getElementById('topbar-login-btn');
+            const logoutBtn = document.getElementById('topbar-logout-btn');
+            if (loginBtn) loginBtn.style.display = user.isGuest ? 'inline-flex' : 'none';
+            if (logoutBtn) logoutBtn.style.display = user.isGuest ? 'none' : 'inline-flex';
+            syncHamburgerAuthButtons(true, user.isGuest);
+            lastUserInfoUpdate = Date.now();
         }
 
         // 지도 상태(카메라·연도·열린 패널)를 유지한 채 계정만 전환한다.
@@ -27786,7 +27607,8 @@ kingSelect.addEventListener('change', () => {
             token = data.token;
             currentUser = nextUser;
             isLoggedIn = true;
-            localStorage.removeItem('lastKnownPosition');
+            lastUserInfoUpdate = 0;
+            loginNotice = data;
             document.body.classList.remove('guest-mode');
             const myId = currentUser.userId || currentUser._id || currentUser.id || currentUser.username;
             const mypageBtn = document.getElementById('topbar-mypage-btn');
@@ -27900,6 +27722,7 @@ kingSelect.addEventListener('change', () => {
                     if (!response.ok) throw new Error(data.message || '로그인에 실패했습니다.');
                     await applyMapLogin(data, form.elements.remember.checked);
                     close();
+                    window.showFirstLoginWelcome?.(data);
                 } catch (error) {
                     message.textContent = error.message || '로그인 상태를 갱신하지 못했습니다.';
                     submit.disabled = false;

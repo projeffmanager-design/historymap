@@ -1128,6 +1128,17 @@ const getPosition = (score) => {
     return `${last.grade} ${last.fullName}`;
 };
 
+// 계정 화면에는 재상급 지정, 일반 지정 순으로 현재 지정 직급을 표시한다.
+const getDesignatedPosition = (user) => {
+    const minister = RANK_CONFIG.ministerTiers.find(tier => tier.rank === user.designated_rank);
+    if (minister) return `${minister.grade} ${minister.fullName}`;
+    const position = user.designated_position;
+    const tier = RANK_CONFIG.tiers.find(item =>
+        [item.name, item.fullName, `${item.grade} ${item.fullName}`].includes(position)
+    );
+    return tier ? `${tier.grade} ${tier.fullName}` : '';
+};
+
 // RANK_CONFIG 헬퍼: 점수 + 순위 + 지정직급 → 실시간 직급 name 반환
 // designatedRank: admin이 직접 지정한 재상급 rank 번호 (1~4), 우선 적용
 const getRealtimePosition = (score, rank, designatedRank = null) => {
@@ -7881,7 +7892,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     isFirstLogin,
                     attendancePoints,          // 0 이면 오늘 이미 출석, 1 이면 오늘 첫 출석
                     username: user.username,
-                    position: position
+                    position: getDesignatedPosition(user) || position
                 });
             } catch (error) {
                 res.status(500).json({ message: "서버 오류가 발생했습니다.", error: error.message });
@@ -8741,6 +8752,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                         : { $set: { designated_position } }
                 );
                 if (result.matchedCount === 0) return res.status(404).json({ message: "사용자를 찾을 수 없습니다." });
+                invalidateRankingsCache();
 
                 res.json({
                     message: designated_position === null
@@ -8772,6 +8784,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 );
 
                 if (result.matchedCount === 0) return res.status(404).json({ message: "사용자를 찾을 수 없습니다." });
+                invalidateRankingsCache();
 
                 const rankNames = { 1: '정1품 감수국사', 2: '종1품 판사관사', 3: '정2품 수국사', 4: '종2품 동수국사' };
 
@@ -10340,10 +10353,8 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 // 비밀번호 제외하고 반환
                 const { password, ...userWithoutPassword } = user;
                 // 게스트 계정인 경우 직급 정보는 노출하지 않음
-                if (userWithoutPassword.isGuest) {
-                    userWithoutPassword.position = null;
-                }
-                res.json(userWithoutPassword);
+                userWithoutPassword.position = user.isGuest ? null : (getDesignatedPosition(user) || user.position);
+                res.set('Cache-Control', 'private, no-store').json(userWithoutPassword);
             } catch (error) {
                 res.status(500).json({ message: "사용자 정보 조회 실패", error: error.message });
             }
@@ -11509,13 +11520,13 @@ app.get('/api/historians/directory', verifyToken, async (req, res) => {
         await setupRoutesAndCollections();
         const users = await collections.users.find(
             { isGuest: { $ne: true } },
-            { projection: { username: 1, position: 1, 'historianProfile.displayName': 1, 'historianProfile.avatarUrl': 1 } }
+            { projection: { username: 1, position: 1, designated_rank: 1, designated_position: 1, 'historianProfile.displayName': 1, 'historianProfile.avatarUrl': 1 } }
         ).sort({ username: 1 }).limit(300).toArray();
         res.json(users.map(user => ({
             _id: String(user._id),
             username: user.username,
             displayName: user.historianProfile?.displayName || user.username,
-            position: user.position || '',
+            position: getDesignatedPosition(user) || user.position || '',
             avatarUrl: user.historianProfile?.avatarUrl || ''
         })));
     } catch (error) {
@@ -11620,7 +11631,7 @@ app.get('/api/historians/:identifier', async (req, res) => {
             user: {
                 _id: String(user._id), username: user.username,
                 displayName: user.historianProfile?.displayName || user.username,
-                position: user.position || '', joinedAt: user.createdAt || user.joinedAt || null,
+                position: getDesignatedPosition(user) || user.position || '', joinedAt: user.createdAt || user.joinedAt || null,
                 avatarUrl: user.historianProfile?.avatarUrl || '',
                 bio: user.historianProfile?.bio || '',
                 specialties: user.historianProfile?.specialties || [],
