@@ -18,7 +18,8 @@ const state = {
 let practice;
 try { practice = JSON.parse(storage.get(demoKey)) || {}; } catch { practice = {}; }
 const practiceRanks = [...window.HistorianRanks.automaticRanks].reverse();
-const usesMarkerForm = () => ['places', 'campaigns'].includes(state.dept);
+const isPlaceLink = () => state.dept === 'places' && !state.practice && fields.placeAction.value === 'link';
+const usesMarkerForm = () => ['places', 'campaigns'].includes(state.dept) && !isPlaceLink();
 const labels = { pending: '검수 대기', reviewed: '1차 검토 완료', approved: '승인 완료', rejected: '반려' };
 
 const guide = createGuide(() => {
@@ -98,6 +99,7 @@ function updateControls() {
     element('accept').disabled = state.busy;
     for (const control of Array.from(fields)) control.disabled = state.busy || !mission || done || !accepted || (control.name && Boolean(control.closest('[hidden]')));
     const practiceExhausted = state.practice && mission?.index + 1 >= practiceMissions[state.dept].length;
+    for (const button of element('place-results').querySelectorAll('button')) button.disabled = state.busy || done || !accepted;
     element('reroll').disabled = state.busy || !mission || done || !rerolls?.remaining || practiceExhausted;
     element('rerolls').textContent = rerolls ? `오늘 남은 교체 ${rerolls.remaining} / ${rerolls.limit}회` : '';
     element('example').hidden = !state.practice;
@@ -122,8 +124,75 @@ function configureMarker() {
     toggleFields('new-country', isCity && fields.countryId.value === '__new__', ['newCountryName']);
 }
 
+function configurePlaceSubmission() {
+    if (state.dept !== 'places') return;
+    const link = isPlaceLink();
+    toggleFields('place-action-field', !state.practice);
+    toggleFields('existing-place', link);
+    toggleFields('marker-fields', !link, ['placeType', 'evidenceType']);
+    toggleFields('coordinates', !link, ['lat', 'lng']);
+    toggleFields('title-field', !link, ['name']);
+    toggleFields('photo-field', !link);
+    toggleFields('evidence-field', false);
+    toggleFields('reference-field', true);
+    element('pick-location').hidden = !embedded || link;
+    element('submit-title').textContent = link ? '기존 성·도시 연결' : '지도 마커 연구';
+    element('content-label').textContent = link ? '지명 연결 근거' : '설명/근거';
+    element('place-selection').textContent = fields.existingPlaceId.value
+        ? fields.existingPlaceLabel.value + ' 선택됨' : '검색 결과에서 연결할 마커를 선택해 주세요.';
+    configureMarker();
+    updateControls();
+    if (!link && !state.practice) void loadCountries();
+}
+
+let placeSearchRevision = 0;
+let placeSearchTimer;
+function resetPlaceSearch() {
+    placeSearchRevision++;
+    clearTimeout(placeSearchTimer);
+    element('place-query').value = '';
+    element('place-results').replaceChildren();
+}
+
+async function searchExistingPlaces() {
+    const revision = ++placeSearchRevision;
+    const q = element('place-query').value.trim();
+    const host = element('place-results');
+    host.replaceChildren();
+    if (!q || !isPlaceLink() || state.submitted) return;
+    try {
+        const query = new URLSearchParams({ q, kind:'city', limit:'10' });
+        const results = await api('/castle/search?' + query);
+        if (revision !== placeSearchRevision || !isPlaceLink() || state.submitted) return;
+        if (!results.length) host.textContent = '일치하는 성·도시가 없습니다.';
+        for (const place of results) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'ho-button';
+            const name = place.name || place.matched_history_name || '성·도시';
+            const alternate = place.matched_history_name || place.name_zh;
+            const { lat, lng } = place;
+            const hasCoords = Number.isFinite(lat) && Number.isFinite(lng);
+            button.textContent = name + (alternate && alternate !== name ? ' · ' + alternate : '')
+                + (hasCoords ? ' (' + lat.toFixed(2) + ', ' + lng.toFixed(2) + ')' : '');
+            button.addEventListener('click', () => {
+                fields.existingPlaceId.value = place._id;
+                fields.existingPlaceLabel.value = name;
+                host.replaceChildren();
+                configurePlaceSubmission();
+                element('place-query').focus();
+            });
+            host.append(button);
+        }
+        updateControls();
+    } catch (error) {
+        if (revision === placeSearchRevision && isPlaceLink()) host.textContent = error.message;
+    }
+}
+
 function restoreDraft() {
     form.reset();
+    resetPlaceSearch();
     const mission = state.mission;
     if (mission) {
         const saved = drafts.get(mission.id);
@@ -141,6 +210,7 @@ function restoreDraft() {
     }
     configurePerson();
     configureMarker();
+    configurePlaceSubmission();
 }
 
 function saveDraft() {
@@ -191,6 +261,8 @@ function renderMission() {
     toggleFields('title-field', !archive, ['name']);
     toggleFields('summary-field', archive, ['summary']);
     toggleFields('coordinates', coordinates, ['lat', 'lng']);
+    toggleFields('place-action-field', state.dept === 'places' && !state.practice);
+    toggleFields('existing-place', false);
     element('person').hidden = !people;
     element('person-opinions-row').hidden = !people || state.practice;
     element('submit').textContent = state.practice ? '연습 제출' : '검수 요청';
@@ -314,6 +386,21 @@ for (const [key, department] of Object.entries(departments)) {
 element('tutorial').addEventListener('click', startTour);
 element('ranks-btn').addEventListener('click', () => element('ranks-dialog').showModal());
 window.HistorianRanks?.renderCatalog(element('rank-list'));
+fields.placeAction.addEventListener('change', () => {
+    resetPlaceSearch();
+    configurePlaceSubmission();
+});
+element('place-query').addEventListener('input', () => {
+    placeSearchRevision++;
+    clearTimeout(placeSearchTimer);
+    placeSearchTimer = setTimeout(searchExistingPlaces, 200);
+});
+element('place-query').addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    clearTimeout(placeSearchTimer);
+    void searchExistingPlaces();
+});
 fields.createPerson.addEventListener('change', () => { configurePerson(); updateControls(); });
 for (const field of [fields.placeType, fields.countryId]) {
     field.addEventListener('change', () => { configureMarker(); updateControls(); });
@@ -395,6 +482,10 @@ form.addEventListener('submit', event => {
     event.preventDefault();
     run(async () => {
         if (!state.mission || state.submitted || (!state.practice && !state.mission.acceptedAt)) return;
+        if (isPlaceLink() && !fields.existingPlaceId.value) {
+            status('연결할 성·도시를 검색해서 선택해 주세요.', true);
+            return;
+        }
         const before = element('rank').textContent;
         const mission = state.mission;
         let submission = { status: 'pending' };

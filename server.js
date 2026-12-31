@@ -23,6 +23,7 @@ const { polygonPreviewHandler, polygonEditAreaChange } = require('./lib/territor
 const crypto = require('crypto');
 const { automaticRanks, ministerRanks, positionForScore, normalizePosition: normalizeHistorianPosition, titleOf: historianTitle } = require('./public/assets/historian-ranks');
 const { createHistorianMissionsRouter } = require('./lib/historianMissions');
+const { PLACE_LINK_CATEGORY, publishHistorianPlaceLink, removeHistorianPlaceLink } = require('./lib/historianPlaceLink');
 const { CATEGORY:TRANSLATION_CATEGORY, createTranslationService } = require('./lib/historyTranslation');
 let invalidateTranslationRankings = () => {};
 let loadWorkflowRankings = async () => [];
@@ -1207,6 +1208,10 @@ async function transitionContributionWithMerit(contribution, update, actorId) {
 
             const isApproval = update.status === 'approved';
             if (!isApproval && contribution.status !== 'approved') return true;
+            if (contribution.category === PLACE_LINK_CATEGORY) {
+                if (isApproval) await publishHistorianPlaceLink(collections, contribution, session);
+                else await removeHistorianPlaceLink(collections, contribution, session);
+            }
             const direction = isApproval ? 1 : -1;
             const approvalOwner = isApproval ? actorId : toObjectId(contribution.approverId || contribution.reviewedBy);
             const approvalPoints = isApproval ? RANK_CONFIG.limits.finalApprovalBonus
@@ -2931,6 +2936,7 @@ async function setupRoutesAndCollections() {
                     {
                         $and: [
                             { $or: [{ deleted: { $exists: false } }, { deleted: false }] },
+                            ...(req.query.kind === 'city' ? [{ is_natural_feature: { $ne: true } }] : []),
                             { $or: [
                                 { name: regex },
                                 { 'history.name': regex }
@@ -9135,7 +9141,9 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     }
                 }
                 
-                const message = status === 'approved' ? '검토가 완료되었습니다.' : '검토가 거부되었습니다.';
+                const message = status === 'approved' && contribution.category === PLACE_LINK_CATEGORY
+                    ? '기사에 기존 성·도시 마커를 연결했습니다.'
+                    : status === 'approved' ? '검토가 완료되었습니다.' : '검토가 거부되었습니다.';
                 // 🚩 [추가] 승인 시 활동 소식 피드에 기록
                 if (status === 'approved') {
                     await logActivity('approve', req.user.username, req.user.position || '', contribution.name || '사관 기록', {
@@ -9145,7 +9153,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 invalidateRankingsCache(); // 점수 변경 → 랭킹 캐시 무효화
                 res.json({ message });
             } catch (error) {
-                res.status(500).json({ message: "상태 변경 실패", error: error.message });
+                res.status(error.status || 500).json({ message:error.status ? error.message : "상태 변경 실패", error:error.message });
             }
         });
 
@@ -9197,6 +9205,12 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
 
                 const contribution = await collections.contributions.findOne({ _id });
                 if (!contribution) return res.status(404).json({ message: '항목을 찾을 수 없습니다.' });
+
+                if (contribution.category === PLACE_LINK_CATEGORY && contribution.status === 'approved') {
+                    const changed = await transitionContributionWithMerit(contribution, { status:'rejected' }, null);
+                    if (!changed) return res.status(409).json({ message:'이미 다른 사관이 처리한 안건입니다.' });
+                    contribution.status = 'rejected';
+                }
 
                 const result = await collections.contributions.deleteOne({ _id });
                 if (result.deletedCount === 0) {
@@ -11010,7 +11024,9 @@ app.put('/api/contributions/:id/approve', verifyToken, async (req, res) => {
             history_id: insertedHistory?._id?.toString?.()
         }, userId);
 
-        const approvalMessage = insertedHistory
+        const approvalMessage = contribution.category === PLACE_LINK_CATEGORY
+            ? '기사에 기존 성·도시 마커를 연결했습니다.'
+            : insertedHistory
             ? "기여가 최종 승인되었고 역사 패널에 등록되었습니다."
             : insertedHero && !insertedHero.skipped
             ? "기여가 최종 승인되었고 신규 영웅이 생성되었습니다."
@@ -11020,7 +11036,7 @@ app.put('/api/contributions/:id/approve', verifyToken, async (req, res) => {
         invalidateTranslationRankings();
         res.json({ message: approvalMessage, castle: insertedCastle, hero: insertedHero, history: insertedHistory });
     } catch (error) {
-        res.status(500).json({ message: "승인 실패", error: error.message });
+        res.status(error.status || 500).json({ message:error.status ? error.message : "승인 실패", error:error.message });
     }
 });
 

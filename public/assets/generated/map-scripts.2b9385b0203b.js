@@ -16023,12 +16023,15 @@ const loadingMessages = [
         const editAction = canAdminEditHistoryRecords()
           ? `<button type="button" class="history-edit-action history-search-detail-edit" title="선택한 기록 수정">✏ 수정</button>`
           : '';
-        detail.innerHTML = `<div class="history-panel-search-detail-heading"><span>선택 기록</span><time>${period}</time></div><article class="history-record-card"><div class="history-record-head"><div class="history-record-title">${_escapeHistoryInline(itemTitle)}</div>${editAction}</div>${blocks || '<div class="history-record-block">본문이 없습니다.</div>'}${_historyVideoMarkup(item.video_url)}<div class="history-feedback-actions">${globalThis.HistoryTranslations?.markup(item, type) || ''}<div class="history-comments" data-record-type="${type}" data-record-id="${_escapeHistoryInline(id)}"><button type="button" class="history-comments-toggle">💬 사관의견</button><div class="history-comments-panel" hidden></div></div></div></article>`;
+        detail.innerHTML = `<div class="history-panel-search-detail-heading"><span>선택 기록</span><time>${period}</time></div><article class="history-record-card" data-${type === 'source' ? 'source' : 'history'}-record-id="${_escapeHistoryInline(id)}"><div class="history-record-head"><div class="history-record-title">${_escapeHistoryInline(itemTitle)}</div>${editAction}</div>${blocks || '<div class="history-record-block">본문이 없습니다.</div>'}${_historyVideoMarkup(item.video_url)}<div class="history-feedback-actions">${globalThis.HistoryTranslations?.markup(item, type) || ''}<div class="history-comments" data-record-type="${type}" data-record-id="${_escapeHistoryInline(id)}"><button type="button" class="history-comments-toggle">💬 사관의견</button><div class="history-comments-panel" hidden></div></div></div></article>`;
         detail.querySelector('.history-comments-toggle')?.addEventListener('click', event => {
           event.stopPropagation();
           _toggleHistoryComments(event.currentTarget.closest('.history-comments'));
         });
         void globalThis.HistoryTranslations?.hydrate(detail);
+        if (typeof _renderHistoryPlaceBacklinks === 'function') {
+          void _renderHistoryPlaceBacklinks(detail, type === 'history' ? [item] : [], type === 'source' ? [item] : []);
+        }
         detail.querySelector('.history-search-detail-edit')?.addEventListener('click', event => {
           event.stopPropagation();
           if (type === 'source') openSourceRecordEditor(item, []);
