@@ -1638,6 +1638,11 @@ app.use(express.static(__dirname, {
 // 🚩 [추가] public 폴더를 정적 파일로 제공 (타일 파일 접근용)
 app.use('/public', express.static(path.join(__dirname, 'public')));
 
+// Vercel serves these browser ES modules from its original public assets.
+app.get(['/assets/historian-office.js', '/assets/historian-mission-catalog.js'], (req, res) => {
+    res.sendFile(path.basename(req.path), { root:path.join(__dirname, 'public', 'assets') });
+});
+
 // 연도/월별 일식 관측 경로. 원본 GeoJSON은 정적 파일로도 배포하고,
 // 지도에서는 필요한 시점의 feature만 받도록 가볍게 필터링한다.
 app.get('/api/eclipse', (req, res) => {

@@ -759,7 +759,7 @@
             const owner = viewerKey();
             try {
                 const [{ missions }, { departments }] = await Promise.all([
-                    api('/missions/active'), import('/public/assets/historian-mission-catalog.js?v=2')
+                    api('/missions/active'), import('/assets/historian-mission-catalog.js?v=2')
                 ]);
                 if (request !== shortcutsRequest || owner !== viewerKey()) return;
                 const inProgress = new Set(missions.map(mission => mission.dept));
@@ -929,7 +929,7 @@
             const hasDepartments = isOfficer && steps.some(step => step.kind === 'department');
             const [identity, catalog] = await Promise.all([
                 salutation(isOfficer),
-                hasDepartments ? import('/public/assets/historian-mission-catalog.js?v=2') : null
+                hasDepartments ? import('/assets/historian-mission-catalog.js?v=2') : null
             ]);
             if (isOfficer !== member()) return;
             const choices = catalog ? Object.entries(catalog.departments).map(([dept, item]) => ({
@@ -988,7 +988,8 @@
                     const menu = choice || { title: '연구 부서 선택', message: '조사할 부서를 선택해 주세요.', kind: 'department' };
                     await playFlow(script, { trigger: 'officerWelcome', steps: [menu], portrait: welcome?.portrait }, true);
                 }
-            } catch {
+            } catch (error) {
+                console.warn('왕서연 부서 안내를 열 수 없습니다:', error);
                 guide.show({ title: '사관청', message: '지금은 부서 목록을 불러올 수 없어요.',
                     actions: [{ label: '사관청 열기', href: office, primary: true }] });
             }
