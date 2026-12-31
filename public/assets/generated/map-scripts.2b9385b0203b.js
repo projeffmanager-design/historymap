@@ -947,6 +947,11 @@
                 properties: { ...(feature.properties || {}), level }
             }))
         );
+        if (features.length === 0) {
+            historyVectorHierarchyPending = false;
+            if (window._historyVectorMode) window._refreshHistoryVectorTerritories?.(true);
+            return;
+        }
         const key = `hierarchy:${year}:${month}:${getHistoryCountryOutlineKey(features, 'all')}`;
         historyVectorHierarchyPending = true;
         requestHistoryTerritoryHierarchy(features, key, result => {
@@ -3296,12 +3301,12 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
         box.querySelectorAll('.odp-same-map-result').forEach(button => button.addEventListener('click',()=>window._odpGoToSameNameMap(button.dataset.lat,button.dataset.lng,button.dataset.label,button.dataset.sub)));
     }
 
-    async function openDetailPanel(castle, activeHistoryRecord, countryInfo) {
+    async function openDetailPanel(castle, activeHistoryRecord, countryInfo, preview = false) {
         // 재사용 중인 지도 마커의 클릭 핸들러가 가진 과거 객체 대신 최신 저장본을 표시한다.
         castle = resolveMarkerDetailRecord(castle);
         const panel = document.getElementById('object-detail-panel');
         if (!panel) return;
-        window.prepareMobilePanelTransition?.('object');
+        if (!preview) window.prepareMobilePanelTransition?.('object');
         // 네트워크 조회를 기다리지 않고 패널 골격부터 즉시 보여준다.
         panel.classList.add('active');
         const immediateTitle = activeHistoryRecord?.name || castle?.name || '(이름 없음)';
@@ -3361,7 +3366,7 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
         heroImg.style.display = 'block';
         heroPlaceholder.style.display = 'none';
         heroPlaceholder.textContent = '';
-        const hasVideo = window.markerVideo?.render(heroWrap, castle.video_url || activeHistoryRecord?.video_url || photo) || false;
+        const hasVideo = !preview && (window.markerVideo?.render(heroWrap, castle.video_url || activeHistoryRecord?.video_url || photo) || false);
         heroWrap.dataset.videoActive = hasVideo ? '1' : '0';
         if (hasVideo) {
             heroImg.style.display = 'none';
@@ -3778,6 +3783,21 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
 
         window._odpReloadComments();
     }
+
+    window.openTourPlacePanel = function() {
+        const panel = document.getElementById('object-detail-panel');
+        if (panel?.classList.contains('active')) return () => {};
+        if (!panel) return null;
+        const { year, month } = getCurrentYearMonth();
+        const monthIndex = yearMonthToTotalMonths(year, month);
+        let history;
+        const place = castles?.find(item => !item.is_label && !item.is_natural_feature
+            && (history = getActiveHistoryInfo(item.history, monthIndex)?.record));
+        if (!place) return null;
+        void openDetailPanel(place, history, getCountryInfoById(history.country_id || place.country_id), true)
+            .catch(error => console.warn('지도 안내 장소 상세 조회 실패:', error));
+        return () => { panel.classList.remove('active'); window._currentDetailCastleId = null; };
+    };
 
     // 성/장소 상세 본문에 렌더된 @연결도 역사 패널과 같은 탐색 동작을 사용한다.
     // 동적으로 다시 그려지는 내용까지 처리하기 위해 상세 패널에서 위임한다.
@@ -5783,7 +5803,12 @@ function getSimplifyTolerance(zoom) {
 }
 
 // 🚀 [v3.6] 좌표 간소화 캐시 (zoom 레벨별)
-const _simplifiedCoordsCache = new Map(); // key: `${territory._id}_${tolerance}` → simplified coords
+const _simplifiedCoordsCache = new Map(); // Original coordinate arrays identify edited and reloaded shapes.
+
+function getTimelineTerritoryTolerance(zoom) {
+    // About one to two screen pixels at regional scales. The final render uses original geometry.
+    return Math.min(0.075, Math.max(0.001, 0.065 * 2 ** (5 - Math.floor(zoom))));
+}
 
 function getSimplifiedGeometry(territory, tolerance) {
     // 서버는 항상 territory.type + territory.coordinates 로 내려줌
@@ -5793,13 +5818,24 @@ function getSimplifiedGeometry(territory, tolerance) {
 
     if (tolerance === 0) return { type: geoType, coordinates: geoCoords };
 
-    const cacheKey = `${territory._id || territory.name}_${tolerance}`;
-    if (_simplifiedCoordsCache.has(cacheKey)) return _simplifiedCoordsCache.get(cacheKey);
+    const cached = _simplifiedCoordsCache.get(geoCoords);
+    if (cached?.tolerance === tolerance && cached.geometry.type === geoType) return cached.geometry;
 
-    // 간소화 후 링이 4점(삼각형+닫힘) 미만이면 원본 링을 유지 (폴리곤 붕괴 방지)
     function safeSimplify(ring) {
-        const simplified = simplifyCoordinates(ring, tolerance);
-        return (simplified && simplified.length >= 4) ? simplified : ring;
+        if (ring.length <= 4) return ring;
+        // Remove near-duplicate vertices in one pass before running Douglas–Peucker.
+        const minimumDistance = tolerance * tolerance / 4;
+        const keep = [ring[0]];
+        let last = ring[0];
+        for (let i = 1; i < ring.length - 1; i++) {
+            const point = ring[i];
+            if ((point[0] - last[0]) ** 2 + (point[1] - last[1]) ** 2 < minimumDistance) continue;
+            keep.push(point);
+            last = point;
+        }
+        keep.push(ring.at(-1));
+        const simplified = simplifyCoordinates(keep, tolerance);
+        return simplified.length >= 4 ? simplified : ring;
     }
 
     let simplifiedCoords;
@@ -5814,7 +5850,7 @@ function getSimplifiedGeometry(territory, tolerance) {
     }
 
     const result = { type: geoType, coordinates: simplifiedCoords };
-    _simplifiedCoordsCache.set(cacheKey, result);
+    _simplifiedCoordsCache.set(geoCoords, { tolerance, geometry: result });
 
     // 캐시 크기 제한 (메모리 보호)
     if (_simplifiedCoordsCache.size > 1000) {
@@ -6070,18 +6106,32 @@ function updateMap(year, month, cacheOnly = false, force = false) {
             clearRenderedTerritories();
         }
         
+        const timelinePreview = document.body.classList.contains('slider-dragging');
         // 📖🚩 영토 폴리곤 자동 색상 채우기 (GeoJSON 행정구역 기반)
         if (layerVisibility.territoryPolygon) {
             const startTime = performance.now();
             let renderedCount = 0;
             const uniqueTerritories = getUniqueTerritoriesForRender(territories);
 
-            // 🌐 [3D 모드] viewBox를 전 세계 범위로 설정 → outOfView skip 완전 차단
             let viewBox;
             const _ml = window.mlMap3d;
-            if (_ml && window._is3dMode) {
-                // 3D 모드: 전 세계 범위 사용 (어떤 줌/위치에서도 모든 영토 로드)
+            const globe = _ml && window._is3dMode;
+            if (globe) {
                 viewBox = { minLat: -90, maxLat: 90, minLng: -180, maxLng: 180 };
+                if (timelinePreview) {
+                    const bounds = _ml.getBounds();
+                    const west = bounds.getWest();
+                    const east = bounds.getEast();
+                    // Stay global if the visible bounds wrap around the antimeridian.
+                    if (west >= -180 && east <= 180 && west < east) {
+                        const south = bounds.getSouth();
+                        const north = bounds.getNorth();
+                        const lngPadding = Math.max(2, (east - west) * 0.15);
+                        const latPadding = Math.max(2, (north - south) * 0.15);
+                        viewBox = { minLat: south - latPadding, maxLat: north + latPadding,
+                            minLng: west - lngPadding, maxLng: east + lngPadding };
+                    }
+                }
             } else {
                 const view = map.getBounds();
                 viewBox = { minLat: view.getSouth(), maxLat: view.getNorth(), minLng: view.getWest(), maxLng: view.getEast() };
@@ -6089,7 +6139,9 @@ function updateMap(year, month, cacheOnly = false, force = false) {
             
             // 🚀 [v3.6] 줌 레벨 기반 좌표 간소화 허용 오차
             const currentZoom = map.getZoom();
-            const simplifyTol = getSimplifyTolerance(currentZoom);
+            const simplifyTol = timelinePreview
+                ? getTimelineTerritoryTolerance(window._is3dMode && _ml ? _ml.getZoom() : currentZoom)
+                : getSimplifyTolerance(currentZoom);
             
             // 🎯 [핵심] 현재 연도에 활성화된 성 목록을 미리 계산 (territory 색상 결정용)
             // 마커가 지도에 표시되는 기준과 동일한 로직으로 활성 성 추출
@@ -6206,9 +6258,8 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                             }
                         }
                     }
-                    // �🗺️ castle 없는 territory → 중립 배경 레이어로 표시
-                    // 민족/국가 필터 적용 시에는 중립 영역도 제외
-                    if (selectedEthnicity !== 'all' || selectedCountryId !== 'all') {
+                    // The basemap already fills unclaimed areas during the globe preview.
+                    if ((timelinePreview && globe) || selectedEthnicity !== 'all' || selectedCountryId !== 'all') {
                         skipReasons.noCountry++;
                         return;
                     }
@@ -6235,7 +6286,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                 if (!countryInfo) {
                     skipReasons.countryNotFound++;
                     // 🌐 [3D 모드] countryInfo 없어도 중립 구역으로 표시 (빈 영역 방지)
-                    if (window._is3dMode) {
+                    if (window._is3dMode && !timelinePreview) {
                         const geometry = getSimplifiedGeometry(territory, simplifyTol);
                         if (geometry) {
                             const neutralKey = '__unowned__';
@@ -6287,7 +6338,8 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                             : dominantResult.countriesInZone,
                         level: territory.level || 'city',
                         inferredFromSurroundings: dominantResult.inferredFromSurroundings === true,
-                        hasActiveCastle: getTerritoryHasActiveCastle(territory, geometry, year, month)
+                        hasActiveCastle: getTerritoryHasActiveCastle(territory,
+                            timelinePreview ? getSimplifiedGeometry(territory, 0) : geometry, year, month)
                     }
                 };
                 
@@ -6366,10 +6418,6 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                             });
                         }
                     });
-                    const hierarchyKey = `2d-hierarchy:${year}:${month}:${getHistoryCountryOutlineKey(sourceFeatures, 'all')}`;
-                    const targetGroup = territoryLayerGroup;
-                    let settled = false;
-                    let fallbackRendered = false;
                     const buildResolvedMap = (features) => {
                         const resolvedMap = new Map();
                         for (const feature of features || []) {
@@ -6383,6 +6431,14 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                         }
                         return resolvedMap;
                     };
+                    if (timelinePreview) {
+                        renderFeatureMap(buildResolvedMap(selectHierarchyFallback(sourceFeatures)), true);
+                        return;
+                    }
+                    const hierarchyKey = `2d-hierarchy:${year}:${month}:${getHistoryCountryOutlineKey(sourceFeatures, 'all')}`;
+                    const targetGroup = territoryLayerGroup;
+                    let settled = false;
+                    let fallbackRendered = false;
                     // 중국 전역처럼 도형이 큰 경우에도 지도가 비어 보이지 않도록 먼저 안전한
                     // 단일 계층 렌더를 보여주고, Worker 완료 후 차집합 결과로 교체한다.
                     const fallbackTimer = setTimeout(() => {
@@ -6545,7 +6601,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                     });
 
                     // 내부 경계 제거용 union은 Worker에서 계산하여 지도 조작을 막지 않는다.
-                    addHistoryCountryOutlineAsync(bucket, territoryLayerGroup, sharedRenderer);
+                    if (!timelinePreview) addHistoryCountryOutlineAsync(bucket, territoryLayerGroup, sharedRenderer);
                 };
                 if (finalUnowned.style) renderBucket(finalUnowned);
                 for (const entry of finalByCountry.values()) renderBucket(entry);
@@ -6664,7 +6720,12 @@ function updateMap(year, month, cacheOnly = false, force = false) {
             window._3dTerritoryData = _3dTerr;
             if (window._refresh3dPopulation) setTimeout(window._refresh3dPopulation, 0);
             _mapTiming?.phase('source-data');
-            mergeGlobeTerritoriesByCountry(_3dTerr, year, month);
+            if (timelinePreview) {
+                // Stale unions must not overwrite this preview; calculate the exact hierarchy on commit.
+                _globeTerritoryMergeSequence++;
+                historyVectorHierarchyPending = false;
+                if (!window._is3dMode && window._historyVectorMode) window._refreshHistoryVectorTerritories?.(true);
+            } else mergeGlobeTerritoriesByCountry(_3dTerr, year, month);
             console.log(`[3D] 렌더 완료: country=${_3dTerr.country.length} province=${_3dTerr.province.length} city=${_3dTerr.city.length} 주변 동일국가 보정=${surroundedTerritoryFillCount}`);
 
             // 🔧 [elegant fix] Leaflet 1.7.1 L.canvas는 pane 옵션을 무시하고 항상 overlayPane에 추가함
@@ -6939,17 +7000,9 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                     const userRole = currentUser ? currentUser.role : popupCurrentUser.role;
                     const isAdminRole = userRole === 'admin' || userRole === 'superuser';
                     
-                    // 🚩 직급 배열은 서버의 RANK_CONFIG.roles와 동일하게 유지
-                    const reviewerPositions = ['시강학사', '사관수찬', '직수찬관', '수찬관'];
-                    const approverPositions = ['동수국사', '수국사', '판사관사', '감수국사'];
+                    const canReview = isAdminRole || window.HistorianRanks?.canReview(userPosition);
+                    const canApprove = isAdminRole || window.HistorianRanks?.canApprove(userPosition);
 
-                    // position은 '정1품 감수국사(監修國史)' 형태로 저장되므로 부분 일치로 비교
-                    const positionMatches = (pos, list) => list.some(p => pos && pos.includes(p));
-
-                    const canReview = isAdminRole || positionMatches(userPosition, reviewerPositions);
-                    const canApprove = isAdminRole || positionMatches(userPosition, approverPositions);
-                    
-                    // 🚩 검토 버튼 (시강학사 이상 또는 admin/superuser) - pending 상태이면 표시
                     if (canReview && contrib.status === 'pending') {
                         adminControls += `<button onclick="showReviewModal('${contrib._id}')" class="button-style" style="padding: 2px 6px; font-size: 11px; margin-left: 5px; background-color: #f39c12;">🔍 검토</button>`;
                     }
@@ -8404,7 +8457,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                       </div>
                       <div class="place-glyph-seal" style="position:relative;z-index:2;width:${sz}px;height:${sz}px;color:${_hanjaColor};font-size:${Math.max(12, Math.round(sz * .58))}px;">${ptCfg.hanja}</div>
                       <!-- 이름 라벨: absolute로 아이콘 바로 아래 중앙 정렬 -->
-                      <div style="position:absolute; top:${sz + 2}px; left:50%; transform:translateX(-50%); white-space:nowrap; z-index:2;">
+                      <div class="cm-name" style="position:absolute; top:${sz + 2}px; left:50%; transform:translateX(-50%); white-space:nowrap; z-index:2;">
                         <span style="${nameStyle}">${castleName}</span>
                       </div>
                     </div>`;
@@ -8774,87 +8827,29 @@ function updateMap(year, month, cacheOnly = false, force = false) {
         } finally {getActiveHistoryInfo._frameMemo=_previousHistoryMemo;getEffectiveCountryInfo._frameMemo=_previousCountryMemo;_mapTiming?.finish();}
     }
 
-// 🏷️ 마커 이름 라벨 겹침 방지 함수
-// markers[] 배열의 모든 마커를 순회하여 픽셀 좌표 기반 AABB 충돌 감지 후 겹치는 라벨 숨김
+// Compare the rendered text bounds across visible place and castle layers.
 function _applyMarkerLabelDeclutter() {
-    if (!map || !markers || markers.length === 0) return;
-
-    // 라벨 선택자 목록 (우선순위 높은 것부터 — capital 마커의 city-name이 먼저)
-    const LABEL_SELECTORS = '.feature-name, .city-name, .city-marker-text';
-
-    // 1단계: 모든 마커에서 (픽셀 좌표, 라벨 요소, 우선순위) 수집
+    if (window._is3dMode) return;
     const entries = [];
-    for (const m of markers) {
-        const el = m.getElement && m.getElement();
-        if (!el) continue;
-
-        // 라벨 요소 탐색 (클래스 기반 + inline span 폴백)
-        let labelEl = el.querySelector(LABEL_SELECTORS);
-        if (!labelEl) {
-            // PLACE_TYPE_CONFIG 스타일 — nameStyle inline span (마지막 span)
-            const spans = el.querySelectorAll('span');
-            if (spans.length > 0) labelEl = spans[spans.length - 1];
-        }
-        if (!labelEl) continue;
-
-        // 라벨 가시성 초기화 (이전 declutter 결과 리셋)
-        labelEl.style.visibility = '';
-
-        const latlng = m.getLatLng();
-        const pt = map.latLngToContainerPoint(latlng);
-
-        // 라벨 크기 추정 (getBoundingClientRect가 더 정확하지만 레이아웃 비용↑)
-        const text = labelEl.textContent || '';
-        const estW = Math.max(text.length * 7, 20); // 한자/한글 평균 ~7px
-        const estH = 14;
-
-        // 수도 마커 우선순위: zIndexOffset 1000 이상 또는 isCapital 플래그
-        const priority = (m.isCapital || (m.options && m.options.zIndexOffset >= 1000)) ? 0 : 1;
-
-        entries.push({ pt, labelEl, estW, estH, priority, latlng });
-    }
-
-    // 2단계: 수도 우선으로 정렬 (priority 0이 먼저)
-    entries.sort((a, b) => a.priority - b.priority);
-
-    // 3단계: AABB 겹침 체크 — 이미 점유된 영역과 비교
-    const occupied = []; // { x1, y1, x2, y2 }
-
-    for (const entry of entries) {
-        const { pt, labelEl, estW, estH, priority } = entry;
-
-        // 라벨 AABB (라벨은 마커 아이콘 아래에 위치)
-        const padding = 2; // 여유 간격
-        const x1 = pt.x - estW / 2 - padding;
-        const y1 = pt.y + 8 - padding; // 아이콘 높이 ~8px 아래부터 라벨 시작
-        const x2 = pt.x + estW / 2 + padding;
-        const y2 = y1 + estH + padding * 2;
-
-        // 수도는 항상 표시
-        if (priority === 0) {
-            labelEl.style.visibility = '';
-            occupied.push({ x1, y1, x2, y2 });
-            continue;
-        }
-
-        // 겹침 체크
-        let overlaps = false;
-        for (const occ of occupied) {
-            if (x1 < occ.x2 && x2 > occ.x1 && y1 < occ.y2 && y2 > occ.y1) {
-                overlaps = true;
-                break;
-            }
-        }
-
-        if (overlaps) {
-            labelEl.style.visibility = 'hidden';
-        } else {
-            labelEl.style.visibility = '';
-            occupied.push({ x1, y1, x2, y2 });
+    for (const layer of [castleLayerGroup, labelLayerGroup, naturalFeatureLayerGroup]) {
+        for (const item of layer.getLayers()) {
+            const marker = item.getElement?.();
+            if (!marker) continue;
+            const textOnly = marker.classList.contains('label-text-marker');
+            const label = textOnly ? marker.firstElementChild
+                : marker.querySelector('.city-name, .cm-name, .feature-name, .city-marker-text');
+            if (!label) continue;
+            const icon = marker.querySelector('.capital-rank-seal, .place-glyph-seal, .cm-icon');
+            const type = item._castleData?.label_type;
+            const priority = item.options?.zIndexOffset >= 1000 ? 4
+                : type === 'admin' || type === 'country' ? 3 : icon ? 2 : 1;
+            entries.push({ marker, label, icon, priority, textOnly });
         }
     }
+    MapLabelPlacement.apply(entries, map.getContainer(), map.getZoom());
 }
 window._applyMarkerLabelDeclutter = _applyMarkerLabelDeclutter;
+map.on('zoomend resize', () => requestAnimationFrame(_applyMarkerLabelDeclutter));
 
 // 🚀 [최적화] getCountryInfoById 캐시 — countries.find() 반복 호출 방지
 let _countryLookupMap = null;
@@ -13222,10 +13217,7 @@ const loadingMessages = [
           }
 
           // 🏷️ pan만 하고 마커 재생성이 없는 경우에도 라벨 겹침 재계산
-          clearTimeout(window._moveendDeclutterTimer);
-          window._moveendDeclutterTimer = setTimeout(() => {
-              if (typeof _applyMarkerLabelDeclutter === 'function') _applyMarkerLabelDeclutter();
-          }, isMobileOnLoad ? 1100 : 700);
+          requestAnimationFrame(_applyMarkerLabelDeclutter);
 
           // 🚀 [Viewport Lazy] 이동 후 새 뷰포트의 미로드 타일 추가 fetch
           clearTimeout(window._moveendTileTimer);
@@ -15537,6 +15529,7 @@ const loadingMessages = [
     var _historyPanelSearchDetailSequence = 0;
 
     let _mobileTimeCommitTimer = null;
+    let timelineDetailTime = null;
     function updateTime(year, month, cacheOnly = false, forceMap = false) {
         // 🚩 [수정] yearInput, monthInput 업데이트는 updateUI에서 처리
         const totalMonths = yearMonthToTotalMonths(year, month);
@@ -15576,7 +15569,7 @@ const loadingMessages = [
     };
     let yearDetailEventsRequest;
     window.mapYearDetailData = {
-        readTime: getCurrentYearMonth,
+        readTime: () => timelineDetailTime || getCurrentYearMonth(),
         canStep(delta) {
             const target = Number(combinedSlider.value) + delta * 12;
             return target >= Number(combinedSlider.min) && target <= Number(combinedSlider.max);
@@ -15796,6 +15789,10 @@ const loadingMessages = [
             updateHistoryPanel(year);
         }, 200);
     }
+
+    window.populateTourHistoryPanel = function() {
+        void updateHistoryPanel(getCurrentYearMonth().year);
+    };
 
     async function updateHistoryPanel(year) {
       year = Number(year);
@@ -17262,6 +17259,10 @@ const loadingMessages = [
 
     // 지도 클릭 시 성 추가 폼 열기 (편집 모드에서만)
     map.on('click', (e) => {
+      if (!window._is3dMode && window._completeHistorianMissionLocationPick) {
+          window._completeHistorianMissionLocationPick(e.latlng);
+          return;
+      }
       if (window._contributionLocationPickActive) {
           window._completeContributionLocationPick(e.latlng);
           return;
@@ -22310,9 +22311,9 @@ const loadingMessages = [
         };
 
         // ── 공개 함수: 패널 열기 ──
-        function showCountryInfoModal(cInfo, initialTab = 'overview', initialKingsView = null) {
+        function showCountryInfoModal(cInfo, initialTab = 'overview', initialKingsView = null, preview = false) {
             if (!cInfo) return;
-            window.prepareMobilePanelTransition?.('country');
+            if (!preview) window.prepareMobilePanelTransition?.('country');
             _currentCInfo = cInfo;
             const isAdmin = currentUser && (currentUser.role === 'admin' || currentUser.role === 'superuser');
 
@@ -22374,7 +22375,7 @@ const loadingMessages = [
 
             // 패널 열기 (object-detail-panel이 열려있으면 닫기)
             const odp = document.getElementById('object-detail-panel');
-            if (odp && odp.classList.contains('active')) {
+            if (!preview && odp?.classList.contains('active')) {
                 if (typeof closeDetailPanel === 'function') closeDetailPanel();
             }
             panel.classList.add('active');
@@ -22382,6 +22383,22 @@ const loadingMessages = [
         }
 
         window.showCountryInfoModal = showCountryInfoModal;
+        window.openTourCountryPanel = function() {
+            const current = panel.querySelector('.cdp-tab.active');
+            const kings = panel.querySelector('.cdp-tab[data-tab="kings"]');
+            if (panel.classList.contains('active')) {
+                if (current !== kings) kings?.click();
+                return () => { if (current !== kings) current?.click(); };
+            }
+            const { year, month } = getCurrentYearMonth();
+            const valid = country => country && isCountryActiveAt(country, year, month);
+            const examples = ['고려', '고구려', '신라', '백제'].map(name => getCountryInfo(name));
+            const country = examples.find(valid) || countries.find(valid);
+            if (!country) return null;
+            showCountryInfoModal(getEffectiveCountryInfo(country, year, month), 'kings', null, true);
+            return closeCountryPanel;
+        };
+
     })();
 
     // --- 10. 이벤트 편집 폼 관리 --- (🚩 [신규 추가])
@@ -27344,24 +27361,8 @@ kingSelect.addEventListener('change', () => {
             window.setInterval(refreshHistorianAlert, 30000);
         }
         
-        // 🚩 [추가] 직급명 → 품계+직급명 변환 함수 (DB에 구 형식으로 저장된 경우 대비)
-        const POSITION_RANK_MAP = {
-            '감수국사': '정1품 감수국사', '판사관사': '종1품 판사관사',
-            '수국사': '정2품 수국사',     '동수국사': '종2품 동수국사',
-            '수찬관': '정3품 수찬관',     '직수찬관': '종3품 직수찬관',
-            '사관수찬': '정4품 사관수찬', '시강학사': '종4품 시강학사',
-            '기거주': '정5품 기거주',     '기거사': '종5품 기거사',
-            '기거랑': '정6품 기거랑',     '기거도위': '종6품 기거도위',
-            '수찬': '정7품 수찬',         '직문한': '종7품 직문한',
-            '주서': '정8품 주서',         '검열': '종8품 검열',
-            '정자': '정9품 정자',         '수분권지': '종9품 수분권지',
-            '백성': '백성'
-        };
-        function normalizePosition(pos) {
-            if (!pos) return '종9품 수분권지';
-            // 이미 품계가 붙어있으면 그대로
-            if (/^(정|종)[0-9]품/.test(pos)) return pos;
-            return POSITION_RANK_MAP[pos] || pos;
+        function normalizePosition(position) {
+            return window.HistorianRanks.normalizePosition(position) || window.HistorianRanks.positionForScore(0);
         }
 
         // 모바일 상단바는 공간이 좁으므로 직급을 제외하고 이름만 표시한다.
@@ -27380,60 +27381,11 @@ kingSelect.addEventListener('change', () => {
             if (display && currentUser?.username) renderTopbarUsername(display.dataset.position || '');
         });
         
-        // 🚩 [수정] 실시간 직급 계산 함수 (재상급 포함 - 순위 기반)
-        // 재상급(상위 4명)은 순위 기반, 학관급은 점수 기반 자동 진급
-        function calculateRealtimePosition(userData, rank = null, designatedRank = null) {
-            if (!userData) return '수분권지';
-            
-            // admin/superuser 자동 직급 없음 — designated_rank로만 재상급 받음
-            
-            const totalCount = userData.totalCount || 0;
-            const approvedCount = userData.approvedCount || 0;
-            const totalVotes = userData.totalVotes || 0;
-            const reviewScore = userData.reviewScore || 0;
-            const approvalScore = userData.approvalScore || 0;
-            const guest = userData.isGuest || false;
-            
-            const score = (totalCount * 3) + (approvedCount * 10) + totalVotes + reviewScore + approvalScore;
-            
-            // 🚩 고려 사관 통합 18단계 직급표
-            // 정1품~종2품 (재상급 - admin 지정 또는 순위 + 최소 점수 기준)
-            
-            // admin 지정 재상급 우선 적용
-            const _dr = designatedRank || userData.designated_rank || null;
-            if (_dr === 1) return '정1품 감수국사(監修國史)';
-            if (_dr === 2) return '종1품 판사관사(判史館事)';
-            if (_dr === 3) return '정2품 수국사(修國史)';
-            if (_dr === 4) return '종2품 동수국사(同修國史)';
-            
-            // 점수+순위 기반 재상급
-            if (rank === 1 && score >= 5000) return '정1품 감수국사(監修國史)';
-            if (rank === 2 && score >= 4300) return '종1품 판사관사(判史館事)';
-            if (rank === 3 && score >= 3700) return '정2품 수국사(修國史)';
-            if (rank === 4 && score >= 3100) return '종2품 동수국사(同修國史)';
-            
-            // 정3품~종4품 (상급 사관)
-            if (score >= 2600) return '정3품 수찬관(修撰官)';
-            if (score >= 2100) return '종3품 직수찬관(直修撰官)';
-            if (score >= 1700) return '정4품 사관수찬(史館修撰)';
-            if (score >= 1400) return '종4품 시강학사(侍講學士)';
-            
-            // 정5품~종6품 (중급 사관)
-            if (score >= 1100) return '정5품 기거주(起居注)';
-            if (score >= 850)  return '종5품 기거사(起居舍)';
-            if (score >= 650)  return '정6품 기거랑(起居郞)';
-            if (score >= 450)  return '종6품 기거도위(起居都尉)';
-            
-            // 정7품~종9품 (하급 사관)
-            if (score >= 300) return '정7품 수찬(修撰)';
-            if (score >= 200) return '종7품 직문한(直文翰)';
-            if (score >= 120) return '정8품 주서(注書)';
-            if (score >= 60)  return '종8품 검열(檢閱)';
-            if (score >= 30)  return '정9품 정자(正字)';
-            if (guest) return '송나라 사신';
-            return '종9품 수분권지(修分權知)';
+        function calculateRealtimePosition(userData) {
+            if (userData?.isGuest) return '송나라 사신';
+            return window.HistorianRanks.positionForScore(userData?.totalScore ?? userData?.score ?? 0);
         }
-        
+
         // 🚩 [추가] 승급 축하 효과 표시 함수
         function showPromotionEffect(oldPosition, newPosition) {
             const ranks = window.HistorianRanks;
@@ -27472,7 +27424,12 @@ kingSelect.addEventListener('change', () => {
             `;
             dialog.querySelector('.promotion-previous strong').append(ranks.render(oldPosition));
             dialog.querySelector('.promotion-current strong').append(ranks.render(newPosition));
-            dialog.addEventListener('close', () => dialog.remove(), { once: true });
+            dialog.addEventListener('close', () => {
+                dialog.remove();
+                window.dispatchEvent(new CustomEvent('koreamanri:historian-promoted', {
+                    detail: { previousRank: oldPosition, newRank: newPosition }
+                }));
+            }, { once: true });
             document.body.appendChild(dialog);
             dialog.showModal();
         }
@@ -27874,6 +27831,8 @@ kingSelect.addEventListener('change', () => {
         const timelineRail = document.getElementById('timeline-rail');
         let timelineDrag = null;
         let timelinePreviewFrame = null;
+        let timelineMapPreviewTimer = null;
+        let nextTimelineMapPreview = 0;
         let timelineCommitFrame = null;
         let timelineNeedsCommit = false;
 
@@ -27882,11 +27841,29 @@ kingSelect.addEventListener('change', () => {
             timelineCommitFrame = null;
         }
 
+        function scheduleTimelineMapPreview() {
+            if (!timelineDrag || timelineMapPreviewTimer !== null) return;
+            // Keep the handle responsive and render only the latest date at a bounded rate.
+            const delay = Math.max(0, nextTimelineMapPreview - performance.now());
+            timelineMapPreviewTimer = setTimeout(() => {
+                timelineMapPreviewTimer = null;
+                if (!timelineDrag) return;
+                const { year, month } = totalMonthsToYearMonth(Number(combinedSlider.value));
+                const current = getCurrentYearMonth();
+                if (current.year === year && current.month === month) return;
+                nextTimelineMapPreview = performance.now() + (mobileFirstPaint ? 120 : 85);
+                yearInput.value = year;
+                monthInput.value = month;
+                updateMap(year, month);
+            }, delay);
+        }
+
         combinedSlider.addEventListener('input', () => {
             cancelTimelineCommit();
             timelineNeedsCommit = true;
             const { year, month } = totalMonthsToYearMonth(Number(combinedSlider.value));
             updateUI(year, month, true);
+            scheduleTimelineMapPreview();
         });
 
         function scheduleTimelineCommit() {
@@ -27931,6 +27908,9 @@ kingSelect.addEventListener('change', () => {
             combinedSlider.focus({ preventScroll: true });
             combinedSlider.setPointerCapture(event.pointerId);
             cancelTimelineCommit();
+            clearTimeout(_mobileTimeCommitTimer);
+            timelineDetailTime = getCurrentYearMonth();
+            nextTimelineMapPreview = 0;
             timelineDrag = {
                 id: event.pointerId,
                 start: combinedSlider.value,
@@ -27955,6 +27935,9 @@ kingSelect.addEventListener('change', () => {
             }
             const { start } = timelineDrag;
             timelineDrag = null;
+            timelineDetailTime = null;
+            clearTimeout(timelineMapPreviewTimer);
+            timelineMapPreviewTimer = null;
             document.body.classList.remove('slider-dragging');
             if (combinedSlider.value !== start) {
                 combinedSlider.dispatchEvent(new Event('change', { bubbles: true }));
@@ -30040,6 +30023,8 @@ kingSelect.addEventListener('change', () => {
             const _3dHeroCache = new Map();
             let _3dRenderListener = null; // behind-globe culling 리스너
             let _3dZoomScaleListener = null; // 마커 재구축 시 중복 등록 방지
+            let _3dLabelMoveListener = null;
+            let _3dLabelFrame = 0;
             let terrainOn = true;
             let orbitOn   = false;
             let orbitTimer = null;
@@ -30511,8 +30496,8 @@ kingSelect.addEventListener('change', () => {
 
             function refreshLayers() {
                 if (!mlMap) return;
-                // 재생 중에는 다음 틱 전에 3D 레이어를 반영한다.
-                if (window.isPlaying) {
+                // Playback and timeline previews already limit their render rate.
+                if (window.isPlaying || document.body.classList.contains('slider-dragging')) {
                     clearTimeout(_refreshLayersTimer);
                     _refreshLayersThrottled();
                     return;
@@ -30584,8 +30569,7 @@ kingSelect.addEventListener('change', () => {
                 }
 
                 // 데이터가 아직 없으면 2D updateMap을 먼저 트리거
-                const _tdEmpty = !_td || (_td.country?.length === 0 && _td.province?.length === 0 && _td.city?.length === 0);
-                if (_tdEmpty) {
+                if (!_td) {
                     console.log('[3D] _3dTerritoryData 없음 → updateMap 트리거');
                     if (typeof updateMap === 'function' && typeof getCurrentYearMonth === 'function') {
                         updateMap(year, month);
@@ -31471,11 +31455,14 @@ kingSelect.addEventListener('change', () => {
                             // OpenFreeMap font host does not provide.
                             'text-font': ['Open Sans Regular'],
                             'text-size': getMobileSymbolTextSizeExpression(),
-                            'text-anchor': 'top',
-                            'text-offset': [0, 0.45],
-                            'text-allow-overlap': true,
-                            'text-ignore-placement': true,
-                            'symbol-sort-key': ['case', ['==', ['get', 'kind'], 'label'], 1, 2]
+                            'text-variable-anchor': ['top', 'left', 'right', 'bottom'],
+                            'text-radial-offset': 0.45,
+                            'text-justify': 'auto',
+                            'text-padding': 2,
+                            'symbol-sort-key': ['case',
+                                ['in', ['get', 'label_type'], ['literal', ['admin', 'country']]], 0,
+                                ['==', ['get', 'kind'], 'city'], 1,
+                                ['==', ['get', 'kind'], 'label'], 2, 3]
                         },
                         paint: {
                             'text-color': ['get', 'color'],
@@ -31886,6 +31873,9 @@ kingSelect.addEventListener('change', () => {
                     if (c.is_label) {
                         el.dataset.ml3dLabelType = c.label_type || 'place';
                     }
+                    if (!c.is_military_flag && !_isBattle3d && placeType3d !== 'battle') {
+                        el.dataset.ml3dPlace = '1';
+                    }
                     // diff Map에 등록
                     const _entryKey = get3dCastleMarkerKey(c, activeRec, ci);
                     _3dMarkersMap.set(_entryKey, mk);
@@ -31910,6 +31900,7 @@ kingSelect.addEventListener('change', () => {
                     }
                     _chunkIdx = end;
                     if (_chunkIdx < _toCreate.length) requestAnimationFrame(_renderNextChunk);
+                    else _updateMarkerZoomScale();
                 };
                 if (_toCreate.length > 0) requestAnimationFrame(_renderNextChunk);
 
@@ -32144,6 +32135,28 @@ kingSelect.addEventListener('change', () => {
                 };
                 _m.on('render', _3dRenderListener);
 
+                const schedulePlaceLabels = () => {
+                    if (_3dLabelFrame || _m.isMoving()) return;
+                    _3dLabelFrame = requestAnimationFrame(() => {
+                        _3dLabelFrame = 0;
+                        if (!window._is3dMode) return;
+                        const entries = [];
+                        for (const item of _3dMarkers) {
+                            const marker = item.getElement();
+                            if (marker.dataset.ml3dPlace !== '1' || marker.style.display === 'none') continue;
+                            const textOnly = Boolean(marker.dataset.ml3dLabelType);
+                            const capital = marker.dataset.ml3dPriority === '2';
+                            const label = marker.querySelector(capital ? '.city-name' : '.ml3d-txt');
+                            if (!label) continue;
+                            const icon = marker.querySelector(capital ? '.capital-rank-seal' : '.ml3d-ico');
+                            const type = marker.dataset.ml3dLabelType;
+                            const priority = capital ? 4 : type === 'admin' || type === 'country' ? 3 : icon ? 2 : 1;
+                            entries.push({ marker, label, icon, priority, textOnly });
+                        }
+                        MapLabelPlacement.apply(entries, _m.getContainer(), getEffectiveZoom(_m));
+                    });
+                };
+
                 // ── zoom에 따라 마커 크기 스케일 (CSS 변수 방식 — 단일 reflow) ──
                 const _updateMarkerZoomScale = () => {
                     const z = _m.getZoom();
@@ -32241,6 +32254,7 @@ kingSelect.addEventListener('change', () => {
                             }
                         }
                     });
+                    schedulePlaceLabels();
                 };
                 _updateMarkerZoomScale(); // 초기 적용
                 if (_3dZoomScaleListener) _m.off('zoom', _3dZoomScaleListener);
@@ -32253,6 +32267,13 @@ kingSelect.addEventListener('change', () => {
                     });
                 };
                 _m.on('zoom', _3dZoomScaleListener);
+                if (_3dLabelMoveListener) {
+                    _m.off('moveend', _3dLabelMoveListener);
+                    _m.off('resize', _3dLabelMoveListener);
+                }
+                _3dLabelMoveListener = schedulePlaceLabels;
+                _m.on('moveend', _3dLabelMoveListener);
+                _m.on('resize', _3dLabelMoveListener);
                 // 레이어 토글 시 즉시 마커 표시/숨김 반영
                 window._3dUpdateMarkerZoomScale = _updateMarkerZoomScale;
 
@@ -32941,6 +32962,7 @@ kingSelect.addEventListener('change', () => {
                             ? (globeBasemap === 'satellite' ? 'globe-satellite' : globeBasemap)
                             : 'satellite';
                         window._is3dMode = true;
+                        window.dispatchEvent(new Event('koreamanri:map-engine-changed'));
                         window._syncPlaceSearchPin?.();
                         if (window._enter3dPopulationMode) window._enter3dPopulationMode();
                         ensureGlobeZoomControl();
@@ -32972,6 +32994,10 @@ kingSelect.addEventListener('change', () => {
                             const pickerMode = window._globeLocationPickActive;
                             window._globeLocationPickActive = false;
                             mlMap.getCanvas().style.cursor = '';
+                            if (pickerMode === 'historian-mission-coordinate') {
+                                window._completeHistorianMissionLocationPick?.(event.lngLat);
+                                return;
+                            }
                             if (pickerMode === 'contribution-coordinate') {
                                 window._completeContributionLocationPick(event.lngLat);
                                 return;
@@ -33474,6 +33500,7 @@ kingSelect.addEventListener('change', () => {
                         mlMap.resize();
                         // 🚩 재진입 시 _is3dMode 복원 (exit3d에서 false로 설정됨)
                         window._is3dMode = true;
+                        window.dispatchEvent(new Event('koreamanri:map-engine-changed'));
                         window._syncPlaceSearchPin?.();
                         updateMapReadout();
                         if (window._enter3dPopulationMode) window._enter3dPopulationMode();
@@ -33553,6 +33580,7 @@ kingSelect.addEventListener('change', () => {
                 }
                 is3d = false;
                 window._is3dMode = false;
+                window.dispatchEvent(new Event('koreamanri:map-engine-changed'));
                 window._syncPlaceSearchPin?.();
                 window._historyGlobeMode = false;
                 document.body.classList.remove('night-map-mode');
@@ -36532,20 +36560,9 @@ kingSelect.addEventListener('change', () => {
                     if (currentUser) {
                         const userPosition = currentUser.position;
                         const isAdminRole = currentUser.role === 'admin' || currentUser.role === 'superuser';
-                        // 검토 권한: 시강학사(종4품) ~ 수찬관(정3품) - 상급 사관
-                        const reviewerPositions = [
-                            '시강학사', '사관수찬', '직수찬관', '수찬관'
-                        ];
-                        // 승인 권한: 동수국사(종2품) ~ 감수국사(정1품) - 재상급
-                        const approverPositions = ['동수국사', '수국사', '판사관사', '감수국사'];
+                        const canReview = isAdminRole || window.HistorianRanks?.canReview(userPosition);
+                        const canApprove = isAdminRole || window.HistorianRanks?.canApprove(userPosition);
 
-                        // position은 '정1품 감수국사(監修國史)' 형태로 저장되므로 부분 일치로 비교
-                        const positionMatches2 = (pos, list) => list.some(p => pos && pos.includes(p));
-
-                        const canReview = isAdminRole || positionMatches2(userPosition, reviewerPositions);
-                        const canApprove = isAdminRole || positionMatches2(userPosition, approverPositions);
-                        
-                        // 검토 버튼 (시강학사 이상 또는 admin/superuser) - pending 상태면 표시
                         if (canReview && contribution.status === 'pending') {
                             adminControls += `<button onclick="event.stopPropagation(); showReviewModal('${contribution._id}')" class="button-style" style="padding: 2px 6px; font-size: 11px; margin-left: 5px; background-color: #f39c12;">🔍 검토</button>`;
                         }

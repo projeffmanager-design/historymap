@@ -3,7 +3,7 @@
   var audio = new Audio();
   audio.preload = 'auto';
   var savedVolume = parseFloat(localStorage.getItem('bgmVolume'));
-  audio.volume = Number.isFinite(savedVolume) ? Math.min(1, Math.max(0, savedVolume)) : 0.4;
+  audio.volume = Number.isFinite(savedVolume) ? Math.min(1, Math.max(0, savedVolume)) : 0.2;
   var playing = false;
   var muted   = localStorage.getItem('bgmMuted') === 'true';
   audio.muted = muted;

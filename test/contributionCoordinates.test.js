@@ -20,7 +20,9 @@ function apiFixture() {
         app: { post(url, auth, fn) { assert.equal(url, '/api/contributions'); handler = fn; } },
         verifyToken() {}, TRANSLATION_CATEGORY: 'history_translation',
         toObjectId: value => value,
-        RANK_CONFIG: { roles: { assignable: [] } },
+        RANK_CONFIG: { roles: { reviewers: [], approvers: [] } },
+        loadRankings: async () => [],
+        invalidateRankingsCache() {},
         logActivity: async () => {},
         collections: {
             users: { find() { calls.push('users'); return { toArray: async () => [] }; } },

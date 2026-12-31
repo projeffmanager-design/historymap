@@ -40,6 +40,7 @@ test('review then approval applies named translation and exactly the existing me
     const { contribution:p } = await submit(f);
     await f.service.transition(p._id, f.auth('reviewer'), 'review', '원문 대조 완료');
     assert.equal(f.data.sourceRecords[0].translation, undefined);
+    assert.equal(f.data.users[1].reviewScore, 5);
     const result = await f.service.transition(p._id, f.auth('approver'), 'approve');
     const record = f.data.sourceRecords[0];
     assert.equal(record.content, p.originalContent);
@@ -52,10 +53,11 @@ test('review then approval applies named translation and exactly the existing me
     assert.equal(record.translationHistory[0].evidence, record.translation.evidence);
     assert.equal(result.translationTarget.id, f.ids.source);
     assert.equal(f.data.users[0].totalCount * f.ranks.scoreWeights.submitCount + f.data.users[0].approvedCount * f.ranks.scoreWeights.approvedCount, 13);
-    assert.equal(f.data.users[1].reviewScore, 5);
+    assert.equal(f.data.users[1].reviewScore, 10);
     assert.equal(f.data.users[3].approvalScore, 10);
     await f.service.transition(p._id, f.auth('approver'), 'approve');
     assert.equal(f.data.users[0].approvedCount, 1);
+    assert.equal(f.data.users[1].reviewScore, 10);
     assert.equal(f.data.users[3].approvalScore, 10);
     assert.equal(record.translationHistory.length, 1);
 });

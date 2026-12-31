@@ -62,7 +62,7 @@ test('registered API handlers submit and list proposals using the translation se
         app:Object.fromEntries(['get', 'post', 'put'].map(method => [method, (url, ...handlers) => routes.set(`${method} ${url}`, handlers.at(-1))])),
         verifyToken() {}, createTranslationService:() => f.service, TRANSLATION_CATEGORY:'history_translation',
         collections:f.collections, toObjectId:value => /^[0-9a-f]{24}$/.test(value) ? value : null,
-        getMongoClient() {}, RANK_CONFIG:f.ranks, invalidateTranslationRankings() {}
+        getMongoClient() {}, getWorkflowPermissions() {}, RANK_CONFIG:f.ranks, invalidateTranslationRankings() {}
     });
     const start = server.indexOf('        const translationService = createTranslationService(');
     vm.runInContext(server.slice(start, server.indexOf('        // GET: 연도 범위로 사료 기록 조회', start)), context);

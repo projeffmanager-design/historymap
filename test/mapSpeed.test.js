@@ -129,7 +129,7 @@ test('country labels retain loaded DOM and SVGs across pans but update names, co
  const context=vm.createContext({countryId:'c',_lYear:982,_lMonth:1,layerVisibility:{ethnicLabel:true},_3dMarkersMap:new Map(),_3dMarkers:[],_m:{},createCountryFlagSvg:color=>{svgs++;return '<svg fill="'+color+'"></svg>' ;},
  getMapCountryDisplayName:c=>c.name,document:{createElement(){elements++;return {style:{},dataset:{},set innerHTML(v){htmlWrites++;this.html=v;}};}},
  maplibregl:{Marker:class{constructor({element}){this.el=element;}setLngLat([lng,lat]){this.position={lng,lat};moves++;return this;}getLngLat(){return this.position;}getElement(){return this.el;}addTo(){return this;}}}});
- const body=section('                        const countryColor = country.color', '                    });\n                }\n\n                // ── behind-globe culling');
+ const body=section('                        const countryColor = country.color', '                    });\n                }\n\n                // 화면과 지표면을 벗어난 HTML 마커를 숨긴다.');
  vm.runInContext('function renderLabel(country,labelLat,labelLng){'+body+'}',context);
  const country={_id:'c',name:'old',color:'#123',start:900,end:1000,ethnicity:'x'};
  context.renderLabel(country,38,127);for(let i=0;i<100;i++)context.renderLabel(country,38,127);
@@ -137,4 +137,85 @@ test('country labels retain loaded DOM and SVGs across pans but update names, co
  context.renderLabel(country,39,128);assert.equal(moves,2);assert.equal(svgs,1);
  for(const [property,value] of [['name','new'],['color','#456'],['ethnicity','y']]){country[property]=value;context.renderLabel(country,39,128);}
  assert.equal(svgs,4);assert.equal(elements,1);assert.equal(htmlWrites,4);assert.equal(moves,2);
+});
+
+test('dragging the timeline previews the latest map date and commits details once on release', () => {
+    const frames = new Map();
+    const timers = new Map();
+    const inputHandlers = {};
+    const calls = [];
+    let nextId = 0;
+    let now = 0;
+    const yearInput = { value: 400 };
+    const monthInput = { value: 1 };
+    const slider = {
+        value: 400,
+        focus() {},
+        setPointerCapture() {},
+        addEventListener(type, action) { inputHandlers[type] = action; },
+        dispatchEvent(event) { inputHandlers[event.type]?.(event); }
+    };
+    const context = vm.createContext({
+        combinedSlider: slider, yearInput, monthInput, timelineDetailTime: null,
+        _mobileTimeCommitTimer: null, mobileFirstPaint: false, playInterval: null, Event,
+        window: { _refreshCountryLineageForTime: () => calls.push('lineage') },
+        document: { getElementById: () => ({ getBoundingClientRect: () => ({ left: 0, width: 1000 }) }),
+            body: { classList: { add() {}, remove() {} } } },
+        timelineRailScale: () => ({ toMonths: value => Math.round(value * 1000) }),
+        totalMonthsToYearMonth: year => ({ year, month: 1 }),
+        getCurrentYearMonth: () => ({ year: Number(yearInput.value), month: Number(monthInput.value) }),
+        performance: { now: () => now },
+        setTimeout(action) { timers.set(++nextId, action); return nextId; },
+        clearTimeout: id => timers.delete(id),
+        requestAnimationFrame(action) { frames.set(++nextId, action); return nextId; },
+        cancelAnimationFrame: id => frames.delete(id),
+        updateMap: year => calls.push('map:' + year),
+        updateUI: (year, month, preview) => calls.push((preview ? 'preview:' : 'details:') + year),
+        updateTime: year => calls.push('commit:' + year)
+    });
+    const raf = () => {
+        const queued = [...frames.values()];
+        frames.clear();
+        queued.forEach(action => action());
+    };
+    const pointer = (type, clientX) => inputHandlers[type]({ type, clientX, pointerId: 1, button: 0, preventDefault() {} });
+    vm.runInContext(section('        const timelineRail = document.getElementById(\'timeline-rail\');',
+        '        // 초기 슬라이더 툴팁'), context);
+    pointer('pointerdown', 500);
+    raf();
+    assert.equal(timers.size, 1);
+    const initialUpdate = [...timers.values()][0];
+    timers.clear();
+    initialUpdate();
+    now = 32;
+    pointer('pointermove', 550);
+    raf();
+    pointer('pointermove', 650);
+    raf();
+    assert.equal(timers.size, 1);
+    assert.deepEqual(calls, ['preview:500', 'map:500', 'preview:550', 'preview:650']);
+    assert.equal(context.timelineDetailTime.year, 400);
+    pointer('pointerup', 700);
+    assert.equal(timers.size, 0);
+    raf();
+    raf();
+    assert.equal(context.timelineDetailTime, null);
+    assert.deepEqual(calls.slice(-3), ['preview:700', 'commit:700', 'lineage']);
+});
+
+test('timeline territory geometry reduces preview vertices, preserves rings and returns exact geometry on commit', () => {
+    const context = vm.createContext({});
+    vm.runInContext(section('function simplifyCoordinates(', 'let _dominantCountryCache = new Map()'), context);
+    const ring = circle(2048);
+    const original = structuredClone(ring);
+    const territory = { _id: 'same-place', type: 'Polygon', coordinates: [ring] };
+    const previewTolerance = context.getTimelineTerritoryTolerance(5);
+    const first = context.getSimplifiedGeometry(territory, previewTolerance);
+    assert.ok(first.coordinates[0].length < ring.length / 10);
+    assert.deepEqual(first.coordinates[0][0], first.coordinates[0].at(-1));
+    assert.equal(context.getSimplifiedGeometry(territory, previewTolerance), first);
+    assert.equal(context.getSimplifiedGeometry(territory, 0).coordinates, territory.coordinates);
+    assert.deepEqual(ring, original);
+    const edited = { ...territory, coordinates: [circle(2048, 128, 39)] };
+    assert.notEqual(context.getSimplifiedGeometry(edited, previewTolerance), first);
 });

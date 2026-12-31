@@ -54,6 +54,7 @@ async function connectToDatabase(exitOnFailure = true) {
             collections.territoryCache = db.collection("territory_cache"); // 🚩 [추가] 영토 캐시 컬렉션
             collections.naturalFeatures = db.collection("natural_features"); // 🚩 [추가] 자연 지형지물 컬렉션 (강, 산맥 등)
             collections.contributions = db.collection("contributions"); // 🚩 [추가] 기여 컬렉션 초기화
+            collections.historianMissionStates = db.collection("historian_mission_states");
             collections.loginLogs = db.collection("login_logs"); // 🚩 [추가] 로그인 로그 컬렉션 초기화
             collections.pageViews = db.collection("page_views"); // 🚩 [추가] 페이지 뷰 통계 컬렉션 초기화
             collections.layerSettings = db.collection("layer_settings"); // 🚩 [추가] 레이어 설정 컬렉션 초기화

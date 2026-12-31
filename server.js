@@ -21,11 +21,29 @@ const { withResidentPopulation } = require('./lib/koreaResidentPopulation');
 const { geometryAreaChange } = require('./lib/territoryGeometrySafety');
 const { polygonPreviewHandler, polygonEditAreaChange } = require('./lib/territoryPolygonEdit');
 const crypto = require('crypto');
+const { automaticRanks, ministerRanks, positionForScore, normalizePosition: normalizeHistorianPosition, titleOf: historianTitle } = require('./public/assets/historian-ranks');
+const { createHistorianMissionsRouter } = require('./lib/historianMissions');
 const { CATEGORY:TRANSLATION_CATEGORY, createTranslationService } = require('./lib/historyTranslation');
 let invalidateTranslationRankings = () => {};
+let loadWorkflowRankings = async () => [];
+
+function hasWorkflowPosition(position, names) {
+    const title = String(position || '').split('/')[0].replace(/^(?:정|종)\s*\d품\s*/, '').replace(/\([^)]*\)/g, '').trim();
+    return names.includes(title);
+}
+
+async function getWorkflowPermissions(user) {
+    if (!user || user.isGuest || user.isLocked || user.username === '서긍') return { review: false, approve: false, admin: false };
+    const admin = ['admin', 'superuser'].includes(user.role);
+    if (admin) return { review: true, approve: true, admin };
+    const ranked = await getHistorianStanding(user._id);
+    const position = ranked?.position || user.position;
+    const approve = hasWorkflowPosition(position, RANK_CONFIG.roles.approvers);
+    return { review: approve || hasWorkflowPosition(position, RANK_CONFIG.roles.reviewers), approve, admin };
+}
 async function handleTranslationTransition(req, res, action) {
     try {
-        const service = createTranslationService({ collections, toObjectId, getMongoClient, ranks:RANK_CONFIG,
+        const service = createTranslationService({ collections, toObjectId, getMongoClient, ranks:RANK_CONFIG, getWorkflowPermissions,
             invalidate:() => invalidateTranslationRankings() });
         return res.json(await service.transition(req.params.id, req.user, action, req.body?.comment, req.body?.revision));
     } catch (error) { return res.status(error.status || 500).json({ message:error.message }); }
@@ -1072,71 +1090,40 @@ const RANK_CONFIG = {
         submitCount:   3,   // 제출 1건당 획득 점수
         approvedCount: 10,  // 승인 1건당 획득 점수
         votes:         1,   // 추천 1회당 획득 점수 (계수)
-        voteParticipation: 1, // 투표 참여 1회당 획득 점수
+        voteParticipation: 0, // 투표 참여는 횟수만 집계
         review:        1,   // reviewScore 그대로 반영
         approval:      1,   // approvalScore 그대로 반영
         attendance:    1,   // attendancePoints 그대로 반영
         commentCount:  1,   // 의견 1건당 획득 점수 (30자 이상, 일 5회 한도)
     },
     limits: {
-        dailyVotes:         9999,  // 일일 추천 제한 없음
+        dailyVotes:           10,  // 한국 시간 기준 일일 추천 한도
         dailyComments:         5,  // 일일 의견 점수 획득 한도
         commentMinLength:     30,  // 점수 획득 최소 글자 수
         reviewBonus:           5,  // 검토 1회당 획득 점수
-        approvalBonus:         5,  // 관리자 패널 승인 시 획득 점수
+        reviewerApprovalBonus: 5,  // 최종 승인 시 1차 검토자 추가 점수
         finalApprovalBonus:   10,  // /approve API 최종승인 시 승인자 획득 점수
     },
-    // 재상급 직급 (순위 기반 — 상위 4명 + 최소 점수 충족 시)
-    ministerTiers: [
-        { rank: 1, name: '감수국사', fullName: '감수국사(監修國史)', grade: '정1품', minScore: 5000 },
-        { rank: 2, name: '판사관사', fullName: '판사관사(判史館事)', grade: '종1품', minScore: 4300 },
-        { rank: 3, name: '수국사',   fullName: '수국사(修國史)',     grade: '정2품', minScore: 3700 },
-        { rank: 4, name: '동수국사', fullName: '동수국사(同修國史)', grade: '종2품', minScore: 3100 },
-    ],
-    // 자동진급 직급 (점수 기반 — 내림차순 정렬 필수)
-    tiers: [
-        { minScore: 2600, name: '수찬관',   fullName: '수찬관(修撰官)',              grade: '정3품' },
-        { minScore: 2100, name: '직수찬관', fullName: '직수찬관(直修撰官)',          grade: '종3품' },
-        { minScore: 1700, name: '사관수찬', fullName: '사관수찬(史館修撰)',          grade: '정4품' },
-        { minScore: 1400, name: '시강학사', fullName: '시강학사(侍講學士)',          grade: '종4품' },
-        { minScore: 1100, name: '기거주',   fullName: '기거주(起居注) / 낭중(郞中)', grade: '정5품' },
-        { minScore: 850,  name: '기거사',   fullName: '기거사(起居舍) / 원외랑(員外郞)', grade: '종5품' },
-        { minScore: 650,  name: '기거랑',   fullName: '기거랑(起居郞) / 직사관(直史館)', grade: '정6품' },
-        { minScore: 450,  name: '기거도위', fullName: '기거도위(起居都尉)',          grade: '종6품' },
-        { minScore: 300,  name: '수찬',     fullName: '수찬(修撰)',                  grade: '정7품' },
-        { minScore: 200,  name: '직문한',   fullName: '직문한(直文翰)',              grade: '종7품' },
-        { minScore: 120,  name: '주서',     fullName: '주서(注書)',                  grade: '정8품' },
-        { minScore: 60,   name: '검열',     fullName: '검열(檢閱)',                  grade: '종8품' },
-        { minScore: 30,   name: '정자',     fullName: '정자(正字)',                  grade: '정9품' },
-        { minScore: 0,    name: '수분권지', fullName: '수분권지(修分權知)',          grade: '종9품' },
-    ],
-    // 권한 그룹 (name 기준으로 비교)
+    ministerTiers: ministerRanks.map(rank => ({
+        rank:rank.place, name:rank.name, fullName:rank.name + '(' + rank.hanja + ')', grade:rank.grade, minScore:rank.points
+    })),
+    tiers: automaticRanks.map(rank => ({
+        name:rank.name, fullName:rank.name + '(' + rank.hanja + ')', grade:rank.grade, minScore:rank.points
+    })),
     roles: {
-        reviewers:    ['시강학사', '사관수찬', '직수찬관', '수찬관'],          // 검토 가능 직급 (종4품~정3품)
-        approvers:    ['동수국사', '수국사', '판사관사', '감수국사'],          // 최종 승인 가능 직급 (종2품~정1품)
-        apiApprovers: ['수국사', '판사관사', '감수국사'],                      // API verifyApprover 미들웨어 (정2품~정1품)
-        assignable:   ['수찬관', '사천감', '한림학사', '상서', '수국사', '동수국사', '감수국사', '문하시중'], // 검토자 자동배정 후보
+        reviewers:automaticRanks.filter(rank => rank.group === 1).map(rank => rank.name),
+        approvers:ministerRanks.map(rank => rank.name)
     }
 };
 
-// RANK_CONFIG 헬퍼: 점수 → "품계 직급명(한자)" 반환 (재상급 제외, 자동직급만)
-const getPosition = (score) => {
-    for (const tier of RANK_CONFIG.tiers) {
-        if (score >= tier.minScore) return `${tier.grade} ${tier.fullName}`;
-    }
-    const last = RANK_CONFIG.tiers[RANK_CONFIG.tiers.length - 1];
-    return `${last.grade} ${last.fullName}`;
-};
+const getPosition = positionForScore;
 
 // 계정 화면에는 재상급 지정, 일반 지정 순으로 현재 지정 직급을 표시한다.
 const getDesignatedPosition = (user) => {
     const minister = RANK_CONFIG.ministerTiers.find(tier => tier.rank === user.designated_rank);
     if (minister) return `${minister.grade} ${minister.fullName}`;
-    const position = user.designated_position;
-    const tier = RANK_CONFIG.tiers.find(item =>
-        [item.name, item.fullName, `${item.grade} ${item.fullName}`].includes(position)
-    );
-    return tier ? `${tier.grade} ${tier.fullName}` : '';
+    return user.designated_position
+        ? normalizeHistorianPosition(user.designated_position, { legacyDesignation:true }) : '';
 };
 
 // RANK_CONFIG 헬퍼: 점수 + 순위 + 지정직급 → 실시간 직급 name 반환
@@ -1150,30 +1137,112 @@ const getRealtimePosition = (score, rank, designatedRank = null) => {
     for (const mt of RANK_CONFIG.ministerTiers) {
         if (rank === mt.rank && score >= mt.minScore) return `${mt.grade} ${mt.fullName}`;
     }
-    for (const tier of RANK_CONFIG.tiers) {
-        if (score >= tier.minScore) return `${tier.grade} ${tier.fullName}`;
-    }
-    return `${RANK_CONFIG.tiers[RANK_CONFIG.tiers.length - 1].grade} ${RANK_CONFIG.tiers[RANK_CONFIG.tiers.length - 1].fullName}`;
+    return getPosition(score);
 };
 
-// RANK_CONFIG 헬퍼: MongoDB $switch branches 동적 생성 (랭킹 aggregation용)
-const buildPositionSwitch = () => {
-    const scoreExpr = {
-        $add: [
-            { $multiply: [{ $ifNull: ["$contributionStats.totalCount", 0] }, RANK_CONFIG.scoreWeights.submitCount] },
-            { $multiply: [{ $ifNull: ["$contributionStats.approvedCount", 0] }, RANK_CONFIG.scoreWeights.approvedCount] },
-            { $ifNull: ["$contributionStats.totalVotes", 0] },
-            { $ifNull: ["$reviewScore", 0] },
-            { $ifNull: ["$approvalScore", 0] },
-            { $ifNull: ["$attendancePoints", 0] },  // ⚡ 출석 점수 포함
-            { $multiply: [{ $ifNull: ["$commentScore", 0] }, RANK_CONFIG.scoreWeights.commentCount] } // 💬 의견 점수
-        ]
+// 공적 랭킹과 승급, 프로필이 사용하는 공통 배점.
+function calculateHistorianMerit(stats) {
+    const weights = RANK_CONFIG.scoreWeights;
+    const scoreBreakdown = {
+        submissions:(stats.totalCount || 0) * weights.submitCount,
+        approvedSubmissions:(stats.approvedCount || 0) * weights.approvedCount,
+        recommendations:(stats.totalVotes || 0) * weights.votes,
+        reviews:(stats.reviewScore || 0) * weights.review,
+        approvals:(stats.approvalScore || 0) * weights.approval,
+        attendance:(stats.attendancePoints || 0) * weights.attendance,
+        opinions:stats.commentScore || 0,
+        voteParticipation:(stats.voteParticipationCount || 0) * weights.voteParticipation
     };
-    const branches = RANK_CONFIG.tiers
-        .filter(t => t.minScore > 0)
-        .map(t => ({ case: { $gte: [scoreExpr, t.minScore] }, then: `${t.grade} ${t.fullName}` }));
-    return { branches, default: `${RANK_CONFIG.tiers[RANK_CONFIG.tiers.length - 1].grade} ${RANK_CONFIG.tiers[RANK_CONFIG.tiers.length - 1].fullName}` };
-};
+    return { scoreBreakdown, totalScore:Object.values(scoreBreakdown).reduce((total, points) => total + points, 0) };
+}
+
+async function getHistorianStanding(id) {
+    return (await loadWorkflowRankings()).find(user => String(user._id) === String(id));
+}
+
+function historianDay(now = new Date()) {
+    const day = new Date(now.getTime() + 9 * 3600000).toISOString().slice(0, 10);
+    return { day, start: new Date(day + 'T00:00:00+09:00') };
+}
+
+async function awardHistorianOpinion(user, text, isOwnRecord, opinionCollection, opinionId, now) {
+    if (isOwnRecord || user.isGuest || user.username === '서긍' || [...text.trim()].length < RANK_CONFIG.limits.commentMinLength) return false;
+    const userId = toObjectId(user.userId);
+    if (!userId) return false;
+    const { day, start } = historianDay(now);
+    const member = await collections.users.findOne({ _id:userId }, { projection:{ isGuest:1, opinionScoreDay:1 } });
+    if (!member || member.isGuest) return false;
+
+    // 오늘 구 방식으로 점수를 받은 의견도 첫 집계에 포함한다.
+    let legacyCount = 0;
+    if (member.opinionScoreDay !== day) {
+        const filter = { author_id:{ $in:[String(userId), userId] }, created_at:{ $gte:start }, scored:true };
+        const counts = await Promise.all([
+            collections.markerComments.countDocuments(filter),
+            collections.historyComments.countDocuments(filter)
+        ]);
+        legacyCount = counts[0] + counts[1];
+    }
+    const used = { $cond:[{ $eq:['$opinionScoreDay', day] }, { $ifNull:['$opinionScoreCount', 0] }, legacyCount] };
+    const result = await collections.users.updateOne({
+        _id:userId, $expr:{ $lt:[used, RANK_CONFIG.limits.dailyComments] }
+    }, [{ $set:{
+        opinionScoreDay:day, opinionScoreCount:{ $add:[used, 1] },
+        commentScore:{ $add:[{ $ifNull:['$commentScore', 0] }, RANK_CONFIG.scoreWeights.commentCount] }
+    } }]);
+    if (!result.modifiedCount) return false;
+    invalidateTranslationRankings();
+    await opinionCollection.updateOne({ _id:opinionId }, { $set:{ scored:true } });
+    return true;
+}
+
+async function transitionContributionWithMerit(contribution, update, actorId) {
+    const session = getMongoClient().startSession();
+    try {
+        const changed = await session.withTransaction(async () => {
+            const result = await collections.contributions.updateOne(
+                { _id:contribution._id, status:contribution.status ?? null }, { $set:update }, { session }
+            );
+            if (!result.matchedCount) return false;
+
+            const isApproval = update.status === 'approved';
+            if (!isApproval && contribution.status !== 'approved') return true;
+            const direction = isApproval ? 1 : -1;
+            const approvalOwner = isApproval ? actorId : toObjectId(contribution.approverId || contribution.reviewedBy);
+            const approvalPoints = isApproval ? RANK_CONFIG.limits.finalApprovalBonus
+                : contribution.approvalPoints ?? (contribution.approverId ? RANK_CONFIG.limits.finalApprovalBonus : 5);
+            if (approvalOwner) {
+                await collections.users.updateOne({ _id:approvalOwner },
+                    { $inc:{ approvalScore:direction * approvalPoints } }, { session });
+            }
+            const reviewerId = toObjectId(contribution.reviewerId);
+            if (reviewerId) {
+                await collections.users.updateOne({ _id:reviewerId },
+                    { $inc:{ reviewScore:direction * RANK_CONFIG.limits.reviewerApprovalBonus } }, { session });
+            }
+            return true;
+        });
+        if (changed) invalidateTranslationRankings();
+        return changed;
+    } finally {
+        await session.endSession();
+    }
+}
+
+async function claimHistorianAttendance(user) {
+    const { day } = historianDay();
+    const result = await collections.users.updateOne(
+        { _id:user._id, lastAttendanceDate:{ $ne:day } },
+        { $set:{ lastAttendanceDate:day }, $inc:{ attendancePoints:1 } }
+    );
+    if (result.modifiedCount) invalidateTranslationRankings();
+    return result.modifiedCount ? 1 : 0;
+}
+
+app.get('/api/historian/scoring', (_req, res) => {
+    const { scoreWeights, limits } = RANK_CONFIG;
+    res.json({ scoreWeights, limits });
+});
 
 // 헬퍼 함수: Geometry로부터 bbox 계산
 const calculateBBoxFromGeometry = (geometry) => {
@@ -1278,34 +1347,10 @@ async function logActivity(type, actor, actorPosition, targetName, extra = {}, u
         }
         const { collections: cols } = await require('./db').connectToDatabase();
 
-        // 🚩 userId가 있으면 DB에서 실시간 직급 계산 (토큰 캐시 직급 오류 방지)
         if (userId) {
             try {
-                const { ObjectId } = require('mongodb');
-                const uid = typeof userId === 'string' ? new ObjectId(userId) : userId;
-                const u = await cols.users.findOne({ _id: uid }, { projection: { username: 1, reviewScore: 1, approvalScore: 1, attendancePoints: 1, designated_rank: 1 } });
-                if (u) {
-                    // contributions 컬렉션에서 직접 집계 (로그인과 동일한 방식)
-                    const contribAgg = await cols.contributions.aggregate([
-                        { $match: { $or: [{ userId: uid }, { username: u.username }] } },
-                        { $group: {
-                            _id: null,
-                            totalCount:    { $sum: 1 },
-                            approvedCount: { $sum: { $cond: [{ $eq: ['$status', 'approved'] }, 1, 0] } },
-                            totalVotes:    { $sum: { $ifNull: ['$votes', 0] } }
-                        }}
-                    ]).toArray();
-                    const stats = contribAgg[0] || { totalCount: 0, approvedCount: 0, totalVotes: 0 };
-                    const sc = (stats.totalCount    * RANK_CONFIG.scoreWeights.submitCount)
-                             + (stats.approvedCount * RANK_CONFIG.scoreWeights.approvedCount)
-                             + stats.totalVotes
-                             + (u.reviewScore      || 0)
-                             + (u.approvalScore    || 0)
-                             + (u.attendancePoints || 0)
-                             + (u.commentScore     || 0);
-                    actorPosition = getRealtimePosition(sc, null, u.designated_rank || null);
-                }
-            } catch (_) { /* 실패 시 기존 actorPosition 유지 */ }
+                actorPosition = (await getHistorianStanding(userId))?.position || actorPosition;
+            } catch (_) { /* 기존 직급 유지 */ }
         }
 
         // 🔕 checkin/checkout: 같은 유저의 동일 타입이 30분 내 존재하면 스킵 (도배 방지)
@@ -1460,29 +1505,7 @@ const verifyAdmin = (req, res, next) => { // (전역으로 이동)
     });
 };
 
-const verifyApprover = (req, res, next) => { // 동수국사 이상 승인 권한 검증
-    const authHeader = req.headers.authorization;
-    const token = authHeader && authHeader.split(' ')[1];
 
-    if (!token) return res.status(401).json({ message: "인증 토큰이 없습니다." });
-
-    jwt.verify(token, jwtSecret, (err, user) => {
-        if (err) {
-            console.log('❌ [verifyApprover] JWT 검증 실패:', err.message);
-            return res.status(403).json({ message: "유효하지 않은 토큰입니다.", error: err.message });
-        }
-
-        // 승인 권한이 있는 직급들 (정2품 수국사 이상)
-        const approverPositions = RANK_CONFIG.roles.apiApprovers;
-
-        if (user.role !== 'admin' && user.role !== 'superuser' && !approverPositions.includes(user.position)) {
-            console.log('⛔ [verifyApprover] 승인 권한 부족 - Position:', user.position);
-            return res.status(403).json({ message: "승인 권한이 필요합니다. (정2품 수국사 이상)" });
-        }
-        req.user = user;
-        next();
-    });
-};
 
 const verifyAdminOnly = (req, res, next) => { // 회원 관리자 권한 검증
     const authHeader = req.headers.authorization;
@@ -3652,8 +3675,13 @@ app.get('/api/castle', async (req, res) => {  // ← async 이미 있음
                 const inserted = await collections.heroComments.insertOne(comment);
                 await notifyHistorianMentions(collections, comment.content, comment.author_id, comment.author, 'hero-comment', identity.storageId);
                 updateHeroCommentCountCache(identity.storageId, 1);
+                let pointAwarded = false;
+                try {
+                    pointAwarded = await awardHistorianOpinion(req.user, comment.content, false,
+                        collections.heroComments, inserted.insertedId, comment.createdAt);
+                } catch (error) { console.error('인물평 공적 지급 실패:', error.message); }
                 const [serialized] = serializeHeroComments(req, [{ ...comment, _id: inserted.insertedId }]);
-                res.status(201).json(serialized);
+                res.status(201).json({ ...serialized, pointAwarded });
             } catch (err) {
                 res.status(500).json({ message: '서버 오류' });
             }
@@ -5834,41 +5862,14 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 await notifyHistorianMentions(collections, text, comment.author_id, comment.author, 'history-comment', target.event_name || target.title || '역사 기록');
                 await logActivity('comment', req.user.username, req.user.position || '', target.event_name || target.title || '역사 기록', { record_type: recordType, record_id: String(recordId) }, req.user.userId);
 
-                // 마커 의견과 공통 규칙: 30자 이상, 하루 합산 5회, 자기 기록 제외 시 +1P
                 let pointAwarded = false;
                 try {
-                    const userId = String(req.user.userId || req.user.id || req.user._id || '');
-                    const userObjectId = toObjectId(userId);
                     const targetOwnerId = String(target.author_id || target.userId || '');
                     const targetOwnerName = String(target.author || target.username || target.created_by || target.createdBy || '');
-                    const isOwnRecord = (targetOwnerId && targetOwnerId === userId)
-                        || (targetOwnerName && targetOwnerName === String(req.user.username || ''));
-                    if (text.length >= RANK_CONFIG.limits.commentMinLength && !isOwnRecord && userObjectId) {
-                        const todayStart = new Date();
-                        todayStart.setHours(0, 0, 0, 0);
-                        const authorIds = [userId, userObjectId];
-                        const [markerScoreCount, historyScoreCount] = await Promise.all([
-                            collections.markerComments.countDocuments({
-                                author_id:{ $in:authorIds }, created_at:{ $gte:todayStart }, scored:true
-                            }),
-                            collections.historyComments.countDocuments({
-                                author_id:{ $in:authorIds }, created_at:{ $gte:todayStart }, scored:true,
-                                _id:{ $ne:result.insertedId }
-                            })
-                        ]);
-                        if (markerScoreCount + historyScoreCount < RANK_CONFIG.limits.dailyComments) {
-                            await collections.users.updateOne(
-                                { _id:userObjectId },
-                                { $inc:{ commentScore:RANK_CONFIG.scoreWeights.commentCount } }
-                            );
-                            await collections.historyComments.updateOne(
-                                { _id:result.insertedId },
-                                { $set:{ scored:true } }
-                            );
-                            pointAwarded = true;
-                        }
-                    }
-                } catch (_) { /* 점수 처리 실패가 의견 등록을 막지 않도록 한다. */ }
+                    const isOwnRecord = targetOwnerId === comment.author_id || targetOwnerName === comment.author;
+                    pointAwarded = await awardHistorianOpinion(req.user, text, isOwnRecord,
+                        collections.historyComments, result.insertedId, comment.created_at);
+                } catch (error) { console.error('역사 기록 의견 공적 지급 실패:', error.message); }
 
                 res.status(201).json({ ...comment, _id: result.insertedId, can_delete: true, pointAwarded });
             } catch (error) {
@@ -6240,7 +6241,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
         // ----------------------------------------------------
 
         const translationService = createTranslationService({
-            collections, toObjectId, getMongoClient, ranks:RANK_CONFIG,
+            collections, toObjectId, getMongoClient, ranks:RANK_CONFIG, getWorkflowPermissions,
             invalidate:() => invalidateTranslationRankings()
         });
         app.post('/api/translation-proposals', verifyToken, async (req, res) => {
@@ -7746,7 +7747,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     email_normalized: normalizedEmail,
                     password: hashedPassword,
                     role: role || 'user', // 기본 역할은 'user'
-                    position: position || '참봉', // 기본 직급은 '참봉'
+                    position: position || getPosition(0),
                     reviewScore: 0, // 검토 점수
                     approvalScore: 0, // 승인 점수
                     createdAt: new Date(), // 🚩 [추가] 생성일 기록
@@ -7803,66 +7804,21 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     timestamp: new Date()
                 });
 
-                // 🚩 [추가] 사용자 공적 점수 계산 (출석 처리 전에 먼저)
-                let score = 0;
-                try {
-                    // userId(ObjectId) 또는 username 문자열 양쪽으로 저장된 기여도 모두 집계
-                    const contribAgg = await collections.contributions.aggregate([
-                        { $match: { $or: [{ userId: user._id }, { username: user.username }] } },
-                        { $group: {
-                            _id: null,
-                            totalCount:    { $sum: 1 },
-                            approvedCount: { $sum: { $cond: [{ $eq: ['$status', 'approved'] }, 1, 0] } },
-                            totalVotes:    { $sum: { $ifNull: ['$votes', 0] } }
-                        }}
-                    ]).toArray();
-                    const stats = contribAgg[0] || { totalCount: 0, approvedCount: 0, totalVotes: 0 };
-                    score = (stats.totalCount    * RANK_CONFIG.scoreWeights.submitCount)
-                          + (stats.approvedCount * RANK_CONFIG.scoreWeights.approvedCount)
-                          + stats.totalVotes
-                          + (user.reviewScore      || 0)
-                          + (user.approvalScore    || 0)
-                          + (user.attendancePoints || 0)
-                          + (user.commentScore     || 0);
-                } catch (error) {
-                    console.error('점수 계산 에러:', error);
-                    score = 0;
-                }
-
-                // 실시간 직급 계산 (admin 지정 재상급 우선, 없으면 점수 기반)
-                // 항상 실시간 재계산 — 이전에 저장된 position 값은 무시
-                const position = getRealtimePosition(score, null, user.designated_rank || null);
-
-                // 🚩 [추가] 출석 포인트 처리 (하루에 1회 1점)
-                // KST(UTC+9) 기준 날짜 계산 (Vercel 서버는 UTC 사용)
-                const nowKST = new Date(Date.now() + 9 * 60 * 60 * 1000);
-                const today = nowKST.toISOString().split('T')[0]; // YYYY-MM-DD (KST 기준)
-                let attendancePoints = 0;
-                
-                // 게스트는 출석 점수 부여 대상에서 제외
                 if (user.isGuest) {
-                    return res.json({ attended: false, message: '게스트 계정은 출석 점수를 받을 수 없습니다.' });
+                    return res.json({ attended:false, message:'게스트 계정은 출석 점수를 받을 수 없습니다.' });
                 }
+                const attendancePoints = await claimHistorianAttendance(user);
+                const standing = await getHistorianStanding(user._id);
+                const totalScore = standing?.totalScore ?? 0;
+                const position = standing?.position || getRealtimePosition(totalScore, null, user.designated_rank || null);
+                await collections.users.updateOne({ _id:user._id }, { $set:{ position } });
 
-                if (!user.lastAttendanceDate || user.lastAttendanceDate !== today) {
-                    // 출석하지 않은 경우 1점 지급
-                    attendancePoints = 1;
-                    await collections.users.updateOne(
-                        { _id: user._id },
-                        { 
-                            $set: { lastAttendanceDate: today, position: position },
-                            $inc: { attendancePoints: 1 } // 출석 포인트 누적
-                        }
-                    );
+                if (attendancePoints) {
                     console.log(`출석 포인트 지급: ${user.username} (+1점)`);
                     // 출석 활동 로그 기록 (첫 출석 시에만)
                     await logActivity('checkin', user.username, position, null, { points: 1 });
                 } else {
                     // 오늘 이미 출석한 경우 — 최근 5분 내 중복 checkin 방지
-                    await collections.users.updateOne(
-                        { _id: user._id },
-                        { $set: { position: position } }
-                    );
                     const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
                     const recentCheckin = await collections.activityLogs.findOne({
                         type: 'checkin',
@@ -7890,7 +7846,8 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     message: "로그인 성공",
                     token,
                     isFirstLogin,
-                    attendancePoints,          // 0 이면 오늘 이미 출석, 1 이면 오늘 첫 출석
+                    attendancePoints,
+                    totalScore,
                     username: user.username,
                     position: getDesignatedPosition(user) || position
                 });
@@ -7926,49 +7883,16 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     return res.json({ attended: false, message: '게스트 계정은 출석 점수를 받을 수 없습니다.' });
                 }
 
-                // KST(UTC+9) 기준 오늘 날짜
-                const nowKST = new Date(Date.now() + 9 * 60 * 60 * 1000);
-                const today = nowKST.toISOString().split('T')[0];
-
-                if (!user.lastAttendanceDate || user.lastAttendanceDate !== today) {
-                    // 오늘 첫 출석 — 점수 지급
-                    // 실시간 점수/직급 계산
-                    let score = 0;
-                    try {
-                        const contribAgg = await collections.contributions.aggregate([
-                            { $match: { $or: [{ userId: user._id }, { username: user.username }] } },
-                            { $group: {
-                                _id: null,
-                                totalCount:    { $sum: 1 },
-                                approvedCount: { $sum: { $cond: [{ $eq: ['$status', 'approved'] }, 1, 0] } },
-                                totalVotes:    { $sum: { $ifNull: ['$votes', 0] } }
-                            }}
-                        ]).toArray();
-                        const stats = contribAgg[0] || { totalCount: 0, approvedCount: 0, totalVotes: 0 };
-                        score = (stats.totalCount    * RANK_CONFIG.scoreWeights.submitCount)
-                              + (stats.approvedCount * RANK_CONFIG.scoreWeights.approvedCount)
-                              + stats.totalVotes
-                              + (user.reviewScore    || 0)
-                              + (user.approvalScore  || 0)
-                              + (user.attendancePoints || 0) + 1; // +1 오늘 점수 포함
-                    } catch (e) { /* 점수 계산 실패 시 무시 */ }
-
-                    const position = getRealtimePosition(score, null, user.designated_rank || null);
-
-                    await collections.users.updateOne(
-                        { _id: user._id },
-                        {
-                            $set: { lastAttendanceDate: today, position: position },
-                            $inc: { attendancePoints: 1 }
-                        }
-                    );
-                    await logActivity('checkin', user.username, position, null, { points: 1 });
-                    invalidateRankingsCache(); // 출석 점수 변경 → 랭킹 캐시 무효화
-                    return res.json({ attended: true, message: '출석 완료 (+1점)' });
-                } else {
-                    // 이미 출석한 날
-                    return res.json({ attended: false, message: '오늘 이미 출석했습니다.' });
+                const points = await claimHistorianAttendance(user);
+                const standing = await getHistorianStanding(user._id);
+                const totalScore = standing?.totalScore ?? 0;
+                if (points) {
+                    const position = standing?.position || user.position;
+                    await collections.users.updateOne({ _id:user._id }, { $set:{ position } });
+                    await logActivity('checkin', user.username, position, null, { points });
                 }
+                return res.json({ attended:Boolean(points), totalScore,
+                    message:points ? '출석 완료 (+1점)' : '오늘 이미 출석했습니다.' });
             } catch (error) {
                 res.status(500).json({ message: '서버 오류', error: error.message });
             }
@@ -8582,32 +8506,14 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 const users = await collections.users.find({}, { projection: { password: 0 } }).toArray();
                 
                 // 🚩 [추가] 각 사용자의 로그인 횟수 및 점수 집계
+                const standings = new Map((await loadRankings()).map(user => [String(user._id), user]));
                 const usersWithStats = await Promise.all(users.map(async (user) => {
                     const loginCount = await collections.loginLogs.countDocuments({ userId: user._id });
                     
-                    // 기여도 통계 계산 (userId ObjectId 또는 username 문자열 양쪽 집계)
-                    const contributionStats = await collections.contributions.aggregate([
-                        { $match: { $or: [{ userId: user._id }, { username: user.username }] } },
-                        {
-                            $group: {
-                                _id: null,
-                                totalCount: { $sum: 1 },
-                                approvedCount: { $sum: { $cond: [{ $eq: ["$status", "approved"] }, 1, 0] } },
-                                totalVotes: { $sum: "$votes" }
-                            }
-                        }
-                    ]).toArray();
-                    
-                    const stats = contributionStats[0] || { totalCount: 0, approvedCount: 0, totalVotes: 0 };
-                    
-                    // 점수 계산: RANK_CONFIG.scoreWeights 기준
-                    const score = (stats.totalCount * RANK_CONFIG.scoreWeights.submitCount)
-                                + (stats.approvedCount * RANK_CONFIG.scoreWeights.approvedCount)
-                                + stats.totalVotes
-                                + (user.reviewScore || 0)
-                                + (user.approvalScore || 0)
-                                + (user.attendancePoints || 0);
-                    
+                    const stats = standings.get(String(user._id)) || {
+                        totalScore:0, totalCount:0, approvedCount:0, totalVotes:0
+                    };
+
                     // 🚩 최근 기여 날짜 조회 (마지막 활동 시각 계산용)
                     const lastContrib = await collections.contributions
                         .find({ userId: user._id })
@@ -8619,7 +8525,9 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     return { 
                         ...user, 
                         loginCount,
-                        score,
+                        score:stats.totalScore,
+                        totalScore:stats.totalScore,
+                        currentPosition:stats.position,
                         totalCount: stats.totalCount,
                         approvedCount: stats.approvedCount,
                         totalVotes: stats.totalVotes,
@@ -8728,7 +8636,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
             }
         });
 
-        // 🚩 [추가] admin 직급 강제 지정/해제 API (정3품~종9품만, 재상급 제외)
+        // 관리자 직급 지정 및 해제 (재상급 제외)
         app.put('/api/users/:id/designated-position', verifyAdmin, async (req, res) => {
             try {
                 const { id } = req.params;
@@ -8736,20 +8644,16 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 const _id = toObjectId(id);
                 if (!_id) return res.status(400).json({ message: "잘못된 ID 형식입니다." });
 
-                const validPositions = [
-                    '수찬관', '직수찬관', '사관수찬', '시강학사',
-                    '기거주', '기거사', '기거랑', '기거도위',
-                    '수찬', '직문한', '주서', '검열', '정자', '수분권지'
-                ];
-                if (designated_position !== null && !validPositions.includes(designated_position)) {
-                    return res.status(400).json({ message: "유효하지 않은 직급입니다." });
+                const tier = automaticRanks.find(rank => [rank.name, historianTitle(rank)].includes(designated_position));
+                if (designated_position !== null && !tier) {
+                    return res.status(400).json({ message:'유효하지 않은 직급입니다.' });
                 }
 
                 const result = await collections.users.updateOne(
                     { _id },
                     designated_position === null
                         ? { $unset: { designated_position: '' } }
-                        : { $set: { designated_position } }
+                        : { $set: { designated_position:historianTitle(tier) } }
                 );
                 if (result.matchedCount === 0) return res.status(404).json({ message: "사용자를 찾을 수 없습니다." });
                 invalidateRankingsCache();
@@ -9012,12 +8916,13 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     };
                 }
 
-                // 수찬관 이상의 사용자를 검토자로 할당 (랜덤, 본인 제외)
-                const reviewerPositions = RANK_CONFIG.roles.assignable;
-                const availableReviewers = await collections.users.find({
-                    position: { $in: reviewerPositions },
-                    _id: { $ne: toObjectId(req.user.userId) } // 자신 제외
-                }).toArray();
+                // 정5품 낭중 이상에게 검토를 배정한다.
+                const reviewerPositions = [...RANK_CONFIG.roles.reviewers, ...RANK_CONFIG.roles.approvers];
+                const candidates = (await loadRankings()).filter(entry =>
+                    String(entry._id) !== String(req.user.userId) && hasWorkflowPosition(entry.position, reviewerPositions));
+                const availableReviewers = candidates.length ? await collections.users.find({
+                    _id: { $in: candidates.map(entry => entry._id) }, isGuest: { $ne: true }, isLocked: { $ne: true }
+                }).toArray() : [];
 
                 if (availableReviewers.length > 0) {
                     const randomReviewer = availableReviewers[Math.floor(Math.random() * availableReviewers.length)];
@@ -9030,6 +8935,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 const createdContribution = { ...newContribution, _id: result.insertedId };
 
                 // 🚩 [추가] 기여 제출 액티비티 로그
+                invalidateRankingsCache();
                 await logActivity('submit', effectiveUsername, req.user.position || '', newContribution.name || '사관 기록', { category }, req.user.userId);
                 
                 res.status(201).json({ 
@@ -9044,89 +8950,67 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
         // PUT: 기여 추천 (투표)
         app.put('/api/contributions/:id/vote', verifyToken, async (req, res) => {
             try {
-                // 🚩 [추가] 게스트(서긍)는 추천 불가
-                if (req.user.isGuest) {
-                    return res.status(403).json({ message: '송나라 사신은 추천할 수 없습니다.' });
+                if (req.user.isGuest || req.user.username === '서긍') {
+                    return res.status(403).json({ message:'송나라 사신은 추천할 수 없습니다.' });
                 }
+                const _id = toObjectId(req.params.id);
+                const userId = toObjectId(req.user.userId);
+                if (!_id || !userId) return res.status(400).json({ message:'올바르지 않은 추천 요청입니다.' });
 
-                const { id } = req.params;
-                const userId = req.user.userId;
-                const _id = toObjectId(id);
-
-                const contribution = await collections.contributions.findOne({ _id });
-                if (!contribution) return res.status(404).json({ message: "항목을 찾을 수 없습니다." });
-
-                // 이미 투표했는지 확인
-                if (contribution.votedBy && contribution.votedBy.includes(userId)) {
-                    return res.status(400).json({ message: "이미 추천했습니다." });
+                const now = new Date();
+                const { start } = historianDay(now);
+                const limit = RANK_CONFIG.limits.dailyVotes;
+                const used = { $cond:[{ $gte:['$lastVoteDate', start] }, { $ifNull:['$dailyVoteCount', 0] }, 0] };
+                const session = getMongoClient().startSession();
+                let vote;
+                try {
+                    vote = await session.withTransaction(async () => {
+                        const contribution = await collections.contributions.findOne({ _id }, { session });
+                        if (!contribution) return { status:404, message:'항목을 찾을 수 없습니다.' };
+                        if (String(contribution.userId || '') === String(userId)
+                            || contribution.username === req.user.username) {
+                            return { status:403, message:'본인이 제출한 사료에는 추천할 수 없습니다.' };
+                        }
+                        if (contribution.votedBy?.some(id => String(id) === String(userId))) {
+                            return { status:400, message:'이미 추천했습니다.' };
+                        }
+                        const voter = await collections.users.findOneAndUpdate(
+                            { _id:userId, isGuest:{ $ne:true }, $expr:{ $lt:[used, limit] } },
+                            [{ $set:{ lastVoteDate:now, dailyVoteCount:{ $add:[used, 1] } } }],
+                            { session, returnDocument:'after', projection:{ dailyVoteCount:1 } }
+                        );
+                        if (!voter) return { status:400, message:'일일 추천 제한(' + limit + '회)에 도달했습니다.' };
+                        await collections.contributions.updateOne({ _id }, {
+                            $inc:{ votes:1 }, $push:{ votedBy:String(userId) }
+                        }, { session });
+                        return { message:'추천하였습니다.', votes:(contribution.votes || 0) + 1,
+                            action:'vote', remainingVotes:limit - voter.dailyVoteCount };
+                    });
+                } finally {
+                    await session.endSession();
                 }
-
-                // 🚩 [추가] 일일 추천 제한 10회 체크
-                const today = new Date();
-                today.setHours(0, 0, 0, 0);
-                const tomorrow = new Date(today);
-                tomorrow.setDate(tomorrow.getDate() + 1);
-
-                const todayVoteCount = await collections.contributions.countDocuments({
-                    votedBy: userId,
-                    updatedAt: { $gte: today, $lt: tomorrow }
-                });
-
-                // 오늘 이미 본인이 추천한 총 횟수 계산 (더 정확한 방법)
-                const allContributions = await collections.contributions.find({
-                    votedBy: userId
-                }).toArray();
-                
-                // 각 contribution의 votedBy에서 userId가 오늘 추가되었는지 확인하기 어려우므로
-                // users 컬렉션에 dailyVoteCount 필드를 사용
-                const user = await collections.users.findOne({ _id: toObjectId(userId) });
-                const lastVoteDate = user?.lastVoteDate ? new Date(user.lastVoteDate) : null;
-                let dailyVoteCount = user?.dailyVoteCount || 0;
-
-                // 날짜가 바뀌었으면 카운트 리셋
-                if (!lastVoteDate || lastVoteDate < today) {
-                    dailyVoteCount = 0;
-                }
-
-                if (dailyVoteCount >= RANK_CONFIG.limits.dailyVotes) {
-                    return res.status(400).json({ message: `일일 추천 제한(${RANK_CONFIG.limits.dailyVotes}회)을 초과했습니다. 내일 다시 시도해주세요.` });
-                }
-
-                await collections.contributions.updateOne(
-                    { _id },
-                    { $inc: { votes: 1 }, $push: { votedBy: userId } }
-                );
-
-                // 🚩 [추가] 일일 추천 카운트 업데이트
-                await collections.users.updateOne(
-                    { _id: toObjectId(userId) },
-                    { 
-                        $set: { lastVoteDate: new Date() },
-                        $inc: { dailyVoteCount: 1 }
-                    }
-                );
-
-                // 최신 데이터 조회
-                const updatedContribution = await collections.contributions.findOne({ _id });
+                if (vote.status) return res.status(vote.status).json({ message:vote.message });
                 invalidateRankingsCache();
-                res.json({ 
-                    message: "추천하였습니다.", 
-                    votes: updatedContribution.votes || 0, 
-                    action: 'vote',
-                    remainingVotes: RANK_CONFIG.limits.dailyVotes - dailyVoteCount - 1  // 남은 추천 횟수
-                });
+                res.json(vote);
             } catch (error) {
                 res.status(500).json({ message: "투표 실패", error: error.message });
             }
         });
 
         // PUT: 기여 상태 변경 (동수국사 이상 승인/거절)
-        app.put('/api/contributions/:id/status', verifyApprover, async (req, res) => {
+        app.put('/api/contributions/:id/status', verifyToken, async (req, res) => {
             try {
                 const { id } = req.params;
-                const { status } = req.body; // 'approved' or 'rejected'
-                const adminUserId = req.user.userId;
-                
+                const { status } = req.body;
+                if (!['approved', 'rejected'].includes(status)) {
+                    return res.status(400).json({ message:'잘못된 심사 상태입니다.' });
+                }
+                const adminUserId = toObjectId(req.user.userId);
+                const actor = adminUserId ? await collections.users.findOne({ _id:adminUserId }) : null;
+                if (!(await getWorkflowPermissions(actor)).approve) {
+                    return res.status(403).json({ message:'종2품 동수국사 이상 또는 관리자만 승인할 수 있습니다.' });
+                }
+
                 const contribution = await collections.contributions.findOne({ _id: toObjectId(id) });
                 if (!contribution) return res.status(404).json({ message: "항목을 찾을 수 없습니다." });
 
@@ -9141,33 +9025,18 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     return res.json({ message: status === 'approved' ? '이미 승인된 항목입니다.' : '이미 처리된 항목입니다.', unchanged: true });
                 }
                 
-                await collections.contributions.updateOne(
-                    { _id: toObjectId(id) },
-                    { 
-                        $set: { 
-                            status,
-                            reviewedAt: new Date(),
-                            reviewedBy: adminUserId // 승인/거절한 관리자 ID
-                        } 
-                    }
-                );
-                
-                // 승인 시 검토자와 승인자에게 보너스 점수 부여
+                const changed = await transitionContributionWithMerit(contribution, {
+                    status,
+                    reviewedAt:new Date(),
+                    reviewedBy:adminUserId,
+                    ...(status === 'approved' ? {
+                        approverId:adminUserId,
+                        approvalPoints:RANK_CONFIG.limits.finalApprovalBonus
+                    } : { approverId:null, approvalPoints:null })
+                }, adminUserId);
+                if (!changed) return res.status(409).json({ message:'이미 다른 사관이 처리한 안건입니다.' });
+
                 if (status === 'approved') {
-                    // 검토자에게 reviewBonus 부여
-                    if (contribution.reviewerId) {
-                        await collections.users.updateOne(
-                            { _id: contribution.reviewerId },
-                            { $inc: { reviewScore: RANK_CONFIG.limits.reviewBonus } }
-                        );
-                    }
-                    
-                    // 승인한 관리자에게 approvalBonus 부여
-                    await collections.users.updateOne(
-                        { _id: toObjectId(adminUserId) },
-                        { $inc: { approvalScore: RANK_CONFIG.limits.approvalBonus } }
-                    );
-                    
                     // 🚩 [핵심] 승인 시 castle 컬렉션에 자동 삽입 (지도 기반 기여만)
                     if (contribution.lat && contribution.lng && contribution.category !== 'historical_record') {
                         try {
@@ -9307,6 +9176,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     { $inc: { totalCount: -1 } }
                 );
 
+                invalidateRankingsCache();
                 res.json({ message: '사료가 삭제되었습니다.' });
             } catch (error) {
                 res.status(500).json({ message: '삭제 실패', error: error.message });
@@ -9331,16 +9201,18 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 // 승인된 항목인 경우 검토자/승인자의 점수를 되돌립니다.
                 if (contribution.status === 'approved') {
                     try {
-                        if (contribution.reviewerId) {
+                        if (contribution.reviewerId && (contribution.category !== TRANSLATION_CATEGORY || contribution.approvalPoints != null)) {
                             await collections.users.updateOne(
                                 { _id: toObjectId(contribution.reviewerId) },
-                                { $inc: { reviewScore: -5 } }
+                                { $inc:{ reviewScore:-RANK_CONFIG.limits.reviewerApprovalBonus } }
                             );
                         }
-                        if (contribution.reviewedBy) {
+                        const approverId = toObjectId(contribution.approverId || contribution.reviewedBy);
+                        if (approverId) {
+                            const points = contribution.approvalPoints ?? (contribution.approverId ? RANK_CONFIG.limits.finalApprovalBonus : 5);
                             await collections.users.updateOne(
-                                { _id: toObjectId(contribution.reviewedBy) },
-                                { $inc: { approvalScore: -5 } }
+                                { _id:approverId },
+                                { $inc:{ approvalScore:-points } }
                             );
                         }
                     } catch (scoreErr) {
@@ -9349,6 +9221,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     }
                 }
 
+                invalidateRankingsCache();
                 res.json({ message: '사료가 삭제되었습니다.' });
             } catch (error) {
                 res.status(500).json({ message: '삭제 실패', error: error.message });
@@ -9360,15 +9233,18 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
         let _rankingsCache = null;
         let _rankingsCacheTime = 0;
         const RANKINGS_CACHE_TTL = 3 * 60 * 1000; // 3분
-        function invalidateRankingsCache() { _rankingsCache = null; }
+        let rankingsVersion = 0;
+        function invalidateRankingsCache() {
+            _rankingsCache = null;
+            rankingsVersion++;
+        }
         invalidateTranslationRankings = invalidateRankingsCache;
 
-        app.get('/api/rankings', async (req, res) => {
-            try {
-                // 캐시 히트
-                if (_rankingsCache && Date.now() - _rankingsCacheTime < RANKINGS_CACHE_TTL) {
-                    return res.json(_rankingsCache);
-                }
+        async function loadRankings() {
+            if (_rankingsCache && Date.now() - _rankingsCacheTime < RANKINGS_CACHE_TTL) {
+                return _rankingsCache;
+            }
+                const version = rankingsVersion;
                 console.log('🏆 [랭킹 조회] 시작');
                 
                 // 랭킹에서 숨길 계정 (관리용 계정 등 비회원)
@@ -9377,16 +9253,20 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 // 🚩 [수정] users 컬렉션 기반으로 랭킹 계산 (승인만 한 사용자도 포함)
                 const rankings = await collections.users.aggregate([
                     {
-                        $match: { username: { $nin: RANKING_HIDDEN_USERS } }
+                        $match: { username: { $nin: RANKING_HIDDEN_USERS }, isGuest:{ $ne:true } }
                     },
                     {
                         $lookup: {
                             from: "contributions",
-                            let: { userId: "$_id" },
+                            let: { userId: "$_id", userIdString: { $toString:"$_id" }, username:"$username" },
                             pipeline: [
                                 {
                                     $match: {
-                                        $expr: { $eq: ["$userId", "$$userId"] }
+                                        $expr: { $or:[
+                                            { $eq:["$userId", "$$userId"] },
+                                            { $eq:["$userId", "$$userIdString"] },
+                                            { $and:[{ $in:[{ $ifNull:["$userId", ""] }, [""]] }, { $eq:["$username", "$$username"] }] }
+                                        ] }
                                     }
                                 },
                                 {
@@ -9471,22 +9351,9 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                             reviewScore: { $ifNull: ["$reviewScore", 0] },
                             approvalScore: { $ifNull: ["$approvalScore", 0] },
                             attendancePoints: { $ifNull: ["$attendancePoints", 0] },
-                            position: { $switch: buildPositionSwitch() },
-                            score: {
-                                $add: [
-                                    { $multiply: [{ $ifNull: ["$contributionStats.totalCount", 0] }, RANK_CONFIG.scoreWeights.submitCount] },
-                                    { $multiply: [{ $ifNull: ["$contributionStats.approvedCount", 0] }, RANK_CONFIG.scoreWeights.approvedCount] },
-                                    { $ifNull: ["$contributionStats.totalVotes", 0] },
-                                    { $ifNull: ["$reviewScore", 0] },
-                                    { $ifNull: ["$approvalScore", 0] },
-                                    { $ifNull: ["$attendancePoints", 0] }
-                                ]
-                            }
+                            commentScore: { $ifNull: ["$commentScore", 0] }
                         }
-                    },
-                    // { $match: { score: { $gt: 0 } } },  // 점수가 0인 사용자도 포함
-                    { $sort: { score: -1 } }
-                    // { $limit: 100 }  // 제한 제거 - 모든 사용자 표시
+                    }
                 ]).toArray();
 
                 const rankingUserIds = new Set(rankings.map(user => String(user._id)));
@@ -9523,13 +9390,13 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
 
                 rankings.forEach((user) => {
                     const participationCount = voteParticipationByUser.get(String(user._id)) || 0;
-                    const participationScore = participationCount * RANK_CONFIG.scoreWeights.voteParticipation;
                     user.voteParticipationCount = participationCount;
-                    user.voteParticipationScore = participationScore;
-                    user.score = (user.score || 0) + participationScore;
+                    const { scoreBreakdown, totalScore } = calculateHistorianMerit(user);
+                    Object.assign(user, { scoreBreakdown, totalScore, score:totalScore,
+                        voteParticipationScore:scoreBreakdown.voteParticipation });
                 });
 
-                rankings.sort((a, b) => (b.score || 0) - (a.score || 0));
+                rankings.sort((a, b) => (b.score || 0) - (a.score || 0) || String(a._id).localeCompare(String(b._id)));
 
                 console.log(`🏆 [랭킹 조회] ${rankings.length}명 조회 완료`);
                 if (rankings.length > 0) {
@@ -9548,43 +9415,29 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 // ⚡ aggregation $switch의 position은 attendancePoints 누락 가능성 있으므로
                 // JS 단계에서 실제 score 기준으로 일반 직급을 재설정 (재상급은 아래에서 덮어씀)
                 rankings.forEach((user) => {
-                    if (!user.designated_rank && !user.designated_position) {
-                        user.position = getPosition(user.score);
-                    }
+                    user.position = getPosition(user.score);
+                    user.isMinister = false;
                 });
 
                 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
                 // 재상급 직급 결정 규칙
                 //  · designated_rank(admin 수동 지정)는 점수 무관 우선 적용
-                //  · 그 외: 종2품 최소 점수(3100) 이상인 사람 중 점수 상위 4명
+                //  · 그 외: 각 직위의 하한을 충족한 사관 중 공적 순으로 경쟁 임명
                 //    → 각각 rank 1~4 타이틀 부여 (감수국사~동수국사)
                 //  · 재상급 조건 미충족 → 정3품 수찬관으로 자동 강등
                 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
                 // 1단계: designated_position / designated_rank 적용
-                // 구버전 형식(품계 없음) → 품계 포함 형식으로 정규화하는 서버 헬퍼
-                const normalizePositionServer = (pos) => {
-                    if (!pos) return pos;
-                    if (/^(정|종)[0-9]품/.test(pos)) return pos; // 이미 품계 포함
-                    // 이름만 있는 경우 tiers에서 찾아 grade 붙이기
-                    for (const t of RANK_CONFIG.tiers) {
-                        if (pos === t.name || pos === t.fullName) return `${t.grade} ${t.fullName}`;
-                    }
-                    for (const mt of RANK_CONFIG.ministerTiers) {
-                        if (pos === mt.name || pos === mt.fullName) return `${mt.grade} ${mt.fullName}`;
-                    }
-                    return pos;
-                };
-
+                // 저장된 이전 지정 직함도 현재 품계로 해석한다.
                 const designatedSlots = new Set();
                 rankings.forEach((user) => {
                     if (user.designated_position) {
-                        user.position = normalizePositionServer(user.designated_position);
+                        user.position = normalizeHistorianPosition(user.designated_position, { legacyDesignation:true });
                         user.isDesignatedPosition = true;
                     }
                     if (user.designated_rank) {
                         const mt = RANK_CONFIG.ministerTiers.find(t => t.rank === user.designated_rank);
-                        if (mt) {
+                        if (mt && !designatedSlots.has(mt.rank)) {
                             user.position = `${mt.grade} ${mt.fullName}`;
                             user.isMinister = true;
                             user.isDesignated = true;
@@ -9593,50 +9446,43 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     }
                 });
 
-                // 2단계: 점수 경쟁으로 빈 재상급 자리 채우기
-                //   · designated_position / designated_rank 적용된 사용자 제외
-                //   · 종2품 최소 점수(3100) 이상이어야 재상급 자격
-                //   · rankings는 이미 score 내림차순 정렬되어 있음
-                const MINISTER_MIN_SCORE = RANK_CONFIG.ministerTiers[RANK_CONFIG.ministerTiers.length - 1].minScore; // 3100
-                let competitiveRank = 1;
-                rankings.forEach((user) => {
-                    if (user.isDesignated || user.isDesignatedPosition) return;
-
-                    // 빈 slot 찾기 (designated로 채워진 slot 건너뜀)
-                    while (competitiveRank <= RANK_CONFIG.ministerTiers.length && designatedSlots.has(competitiveRank)) {
-                        competitiveRank++;
-                    }
-
-                    if (competitiveRank <= RANK_CONFIG.ministerTiers.length && user.score >= MINISTER_MIN_SCORE) {
-                        // 해당 slot의 개별 minScore도 충족해야 함
-                        const mt = RANK_CONFIG.ministerTiers.find(t => t.rank === competitiveRank);
-                        if (mt && user.score >= mt.minScore) {
-                            user.position = `${mt.grade} ${mt.fullName}`;
-                            user.isMinister = true;
-                            competitiveRank++;
-                        } else {
-                            // 이 slot의 minScore 미달 → 더 이상 재상급 없음 (이후 모두 탈락)
-                            competitiveRank = RANK_CONFIG.ministerTiers.length + 1;
-                            // 이 사용자는 점수 기반 일반 직급으로
-                            user.position = getPosition(user.score);
-                            user.isMinister = false;
-                        }
-                    } else {
-                        // 종2품 최소 점수 미달 또는 모든 slot 채워짐 → 일반 직급
-                        user.position = getPosition(user.score);
-                        user.isMinister = false;
-                    }
-                });
+                // 빈 직위마다 해당 하한을 충족하는 미임명 사관 중 최고 득점자를 배정한다.
+                // 상위 직위가 비어 있어도 아래 직위의 하한은 독립적으로 적용한다.
+                for (const tier of RANK_CONFIG.ministerTiers) {
+                    if (designatedSlots.has(tier.rank)) continue;
+                    const candidate = rankings.find(user => !user.isMinister && !user.isDesignatedPosition
+                        && user.score >= tier.minScore);
+                    if (!candidate) continue;
+                    candidate.position = `${tier.grade} ${tier.fullName}`;
+                    candidate.isMinister = true;
+                }
 
                 // rank 최종 정리
                 rankings.forEach((user, index) => { user.rank = index + 1; });
 
                 // 캐시 저장
-                _rankingsCache = rankings;
-                _rankingsCacheTime = Date.now();
+                if (version === rankingsVersion) {
+                    _rankingsCache = rankings;
+                    _rankingsCacheTime = Date.now();
+                }
 
-                // 모든 사용자 반환
-                res.json(rankings);
+                return rankings;
+        }
+
+        app.use('/api', (req, res, next) => {
+            if (!/^\/(?:officers|missions)(?:\/|$)/.test(req.path)) return next();
+            return historianMissions(req, res, next);
+        });
+        loadWorkflowRankings = loadRankings;
+        const historianMissions = createHistorianMissionsRouter({
+            collections, verifyToken, getMongoClient, translationService, loadRankings, getWorkflowPermissions,
+            ranks: RANK_CONFIG, invalidate: invalidateRankingsCache
+        });
+
+        app.get('/api/rankings', async (req, res) => {
+            try {
+                res.set('Cache-Control', 'no-store');
+                res.json(await loadRankings());
             } catch (error) {
                 res.status(500).json({ message: "랭킹 조회 실패", error: error.message });
             }
@@ -10296,21 +10142,17 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 let updatedCount = 0;
 
                 for (const user of allUsers) {
-                    // 실제 검토 횟수 계산 (승인된 기여물을 검토한 횟수)
-                    const actualReviewedCount = await collections.contributions.countDocuments({
-                        reviewerId: user._id,
-                        status: 'approved'
-                    });
-
-                    // 실제 승인 횟수 계산
-                    const actualApprovedCount = await collections.contributions.countDocuments({
-                        approverId: user._id,
-                        status: 'approved'
-                    });
-
-                    // 점수 계산
-                    const correctReviewScore = actualReviewedCount * 5;
-                    const correctApprovalScore = actualApprovedCount * 5;
+                    const ids = [user._id, String(user._id)];
+                    const reviews = await collections.contributions.find({ reviewerId:{ $in:ids } },
+                        { projection:{ status:1, category:1, approvalPoints:1 } }).toArray();
+                    const approvals = await collections.contributions.find({
+                        status:'approved', $or:[{ approverId:{ $in:ids } }, { approverId:null, reviewedBy:{ $in:ids } }]
+                    }, { projection:{ approverId:1, approvalPoints:1 } }).toArray();
+                    const correctReviewScore = reviews.reduce((total, row) => total + RANK_CONFIG.limits.reviewBonus
+                        + (row.status === 'approved' && (row.category !== TRANSLATION_CATEGORY || row.approvalPoints != null)
+                            ? RANK_CONFIG.limits.reviewerApprovalBonus : 0), 0);
+                    const correctApprovalScore = approvals.reduce((total, row) => total
+                        + (row.approvalPoints ?? (row.approverId ? RANK_CONFIG.limits.finalApprovalBonus : 5)), 0);
 
                     // 점수 업데이트
                     await collections.users.updateOne(
@@ -10328,6 +10170,7 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                     }
                 }
 
+                invalidateRankingsCache();
                 console.log(`🎯 점수 재계산 완료: ${updatedCount}명의 점수 수정됨`);
                 res.json({
                     message: `점수 재계산 완료: ${updatedCount}명의 점수 수정됨`,
@@ -10593,6 +10436,8 @@ app.post('/api/admin/switch-user/:userId', verifyAdmin, async (req, res) => {
     }
 });
 
+require('./lib/seoyeonDialogues').registerSeoyeonDialogues(app, collections, verifyAdmin);
+
 // 🚩 [추가] 사이트 설정 (초기 연도 등)
 // GET /api/site-settings — 공개 (누구나 초기 연도를 읽을 수 있어야 함)
 app.get('/api/site-settings', async (req, res) => {
@@ -10777,17 +10622,13 @@ app.put('/api/contributions/:id/review', verifyToken, async (req, res) => {
         // pending 상태에서만 검토 가능
         if (contribution.status !== 'pending') return res.status(400).json({ message: "이미 검토된 기여입니다." });
 
-        // 🚩 검토자 권한 확인 - 시강학사(종4품) ~ 수찬관(정3품) 또는 admin/superuser
-        const reviewerPositions = RANK_CONFIG.roles.reviewers;
+        if (!['approved', 'rejected'].includes(status)) return res.status(400).json({ message: '잘못된 검토 상태입니다.' });
         const user = await collections.users.findOne({ _id: toObjectId(userId) });
-        
-        const isAdminRole = user.role === 'admin' || user.role === 'superuser';
-        const hasReviewerPosition = reviewerPositions.includes(user.position);
-        
-        if (!user || (!isAdminRole && !hasReviewerPosition)) {
-            return res.status(403).json({ 
-                message: `검토 권한이 없습니다. (시강학사(종4품) 이상 또는 관리자만 가능, 현재: ${user.position})` 
-            });
+        if (req.user.isGuest || !(await getWorkflowPermissions(user)).review) {
+            return res.status(403).json({ message: '정5품 낭중 이상 또는 관리자만 검토할 수 있습니다.' });
+        }
+        if (String(contribution.userId) === String(user._id)) {
+            return res.status(403).json({ message: '본인이 제출한 사료는 직접 검토할 수 없습니다.' });
         }
 
         // 🚩 [수정] 검토는 'reviewed' 상태로 변경 (승인이 아님)
@@ -10799,7 +10640,8 @@ app.put('/api/contributions/:id/review', verifyToken, async (req, res) => {
             reviewComment: comment || null
         };
 
-        await collections.contributions.updateOne({ _id: toObjectId(id) }, { $set: updateData });
+        const result = await collections.contributions.updateOne({ _id: toObjectId(id), status: 'pending' }, { $set: updateData });
+        if (!result.matchedCount) return res.status(409).json({ message: '이미 검토된 기여입니다.' });
 
         // 🚩 [수정] 검토자 점수 부여
         await collections.users.updateOne(
@@ -10808,6 +10650,7 @@ app.put('/api/contributions/:id/review', verifyToken, async (req, res) => {
         );
 
         // 🚩 [추가] 검토 액티비티 로그
+        invalidateTranslationRankings();
         const reviewVerb = status === 'approved' ? 'review' : 'review_reject';
         await logActivity(reviewVerb, user.username, user.position || '', contribution.name || '사관 기록', {
             comment: comment || null,
@@ -10912,44 +10755,13 @@ app.put('/api/contributions/:id/approve', verifyToken, async (req, res) => {
             return res.status(400).json({ message: `승인할 수 없는 상태입니다. (현재 상태: ${contribution.status})` });
         }
 
-        // 🚩 [수정] 승인자 권한 확인 (동수국사(종2품) 이상) - DB position과 실시간 계산 모두 확인
-        const approverPositions = RANK_CONFIG.roles.approvers;
         const user = await collections.users.findOne({ _id: toObjectId(userId) });
-        
-        // 🚩 [추가] 실시간 직급 계산 (RANK_CONFIG 기반)
-        if (!user) return res.status(404).json({ message: "사용자를 찾을 수 없습니다." });
-        const userScore = (user.totalCount || 0) * RANK_CONFIG.scoreWeights.submitCount
-                        + (user.approvedCount || 0) * RANK_CONFIG.scoreWeights.approvedCount
-                        + (user.totalVotes || 0)
-                        + (user.reviewScore || 0)
-                        + (user.approvalScore || 0);
-        
-        // 사용자 순위 조회 (재상급 직급 판별용)
-        const allUsers = await collections.users.find().toArray();
-        const usersWithScores = allUsers.map(u => ({
-            _id: u._id.toString(),
-            score: (u.totalCount || 0) * RANK_CONFIG.scoreWeights.submitCount
-                 + (u.approvedCount || 0) * RANK_CONFIG.scoreWeights.approvedCount
-                 + (u.totalVotes || 0)
-                 + (u.reviewScore || 0)
-                 + (u.approvalScore || 0)
-        })).sort((a, b) => b.score - a.score);
-        const userRank = usersWithScores.findIndex(u => u._id === userId) + 1;
-        
-        const realtimePosition = getRealtimePosition(userScore, userRank);
-        
-        console.log('🔍 [Approve] 사용자:', user.username, 'DB직급:', user.position, '실시간직급:', realtimePosition, '점수:', userScore);
-        
-        // 🚩 [수정] DB에 저장된 직급 또는 실시간 계산된 직급 중 하나라도 승인 권한이 있으면 허용
-        const isAdminRole = user.role === 'admin' || user.role === 'superuser';
-        const hasApproverPosition = isAdminRole
-            || approverPositions.includes(user.position)
-            || approverPositions.includes(realtimePosition);
-        
-        if (!user || !hasApproverPosition) {
-            return res.status(403).json({ 
-                message: `승인 권한이 없습니다. (동수국사(종2품) 이상만 가능, DB직급: ${user.position}, 실시간직급: ${realtimePosition})` 
-            });
+        const permission = await getWorkflowPermissions(user);
+        if (req.user.isGuest || !permission.approve) {
+            return res.status(403).json({ message: '종2품 동수국사 이상의 재상급 또는 관리자만 승인할 수 있습니다.' });
+        }
+        if (!permission.admin && String(contribution.userId) === String(user._id)) {
+            return res.status(403).json({ message: '본인이 제출한 사료는 직접 승인할 수 없습니다.' });
         }
 
         let insertedHistory = null;
@@ -11010,6 +10822,7 @@ app.put('/api/contributions/:id/approve', verifyToken, async (req, res) => {
             status: 'approved',
             approverId: toObjectId(userId),
             approverUsername: user.username,
+            approvalPoints:RANK_CONFIG.limits.finalApprovalBonus,
             approvedAt: new Date(),
             approveComment: comment || null,
             ...(insertedHistory ? { generatedHistory: {
@@ -11020,26 +10833,13 @@ app.put('/api/contributions/:id/approve', verifyToken, async (req, res) => {
             } } : {})
         };
 
-        await collections.contributions.updateOne({ _id: toObjectId(id) }, { $set: updateData });
-
-        // 🚩 [추가] 승인자 점수 부여
-        await collections.users.updateOne(
-            { _id: toObjectId(userId) },
-            { $inc: { approvalScore: RANK_CONFIG.limits.finalApprovalBonus } }
-        );
-
-        // 🚩 [추가] 검토자가 있으면 검토자에게도 추가 점수
-        if (contribution.reviewerId) {
-            await collections.users.updateOne(
-                { _id: contribution.reviewerId },
-                { $inc: { reviewScore: RANK_CONFIG.limits.reviewBonus } }  // 최종 승인 시 검토자 추가 보상
-            );
-        }
+        const changed = await transitionContributionWithMerit(contribution, updateData, toObjectId(userId));
+        if (!changed) return res.status(409).json({ message:'이미 다른 사관이 처리한 안건입니다.' });
 
         // 🚩 [핵심] 승인된 기여를 Castle로 자동 변환
         let insertedCastle = null;
         let insertedHero = null;
-        if (contribution.category !== 'historical_record' && contribution.lat && contribution.lng) {
+        if (contribution.category !== 'historical_record' && Number.isFinite(contribution.lat) && Number.isFinite(contribution.lng)) {
             try {
                 const isNatural = !!contribution.is_natural_feature;
                 const isCapital = !isNatural && !!contribution.is_capital;
@@ -11098,7 +10898,7 @@ app.put('/api/contributions/:id/approve', verifyToken, async (req, res) => {
                     name: (contribution.name || '').trim(),
                     lat: contribution.lat,
                     lng: contribution.lng,
-                    photo: null,
+                    photo: contribution.missionDept ? contribution.photo || null : null,
                     desc: contribution.description || '',
                     is_capital: isCapital,
                     is_battle: false,
@@ -11212,6 +11012,7 @@ app.put('/api/contributions/:id/approve', verifyToken, async (req, res) => {
             : insertedHero?.skipped
                 ? "기여가 최종 승인되었습니다. 같은 이름의 영웅이 있어 신규 생성은 건너뛰었습니다."
                 : "기여가 최종 승인되었습니다.";
+        invalidateTranslationRankings();
         res.json({ message: approvalMessage, castle: insertedCastle, hero: insertedHero, history: insertedHistory });
     } catch (error) {
         res.status(500).json({ message: "승인 실패", error: error.message });
@@ -11236,14 +11037,9 @@ app.put('/api/contributions/:id/reject-final', verifyToken, async (req, res) => 
         const user = await collections.users.findOne({ _id: toObjectId(userId) });
         if (!user) return res.status(404).json({ message: "사용자를 찾을 수 없습니다." });
 
-        const isAdmin = user.role === 'admin' || user.role === 'superuser';
-        const approverPositions = RANK_CONFIG.roles.approvers;
-        const hasApproverPosition = approverPositions.includes(user.position);
-
-        if (!isAdmin && !hasApproverPosition) {
-            return res.status(403).json({
-                message: `반려 권한이 없습니다. (동수국사(종2품) 이상 또는 관리자만 가능, 현재: ${user.position})`
-            });
+        const permission = await getWorkflowPermissions(user);
+        if (req.user.isGuest || !permission.approve || (!permission.admin && String(contribution.userId) === String(user._id))) {
+            return res.status(403).json({ message: '종2품 동수국사 이상의 재상급 또는 관리자만 다른 사관의 사료를 최종 반려할 수 있습니다.' });
         }
 
         await collections.contributions.updateOne(
@@ -11265,6 +11061,7 @@ app.put('/api/contributions/:id/reject-final', verifyToken, async (req, res) => 
             isFinal: true
         }, userId);
 
+        invalidateTranslationRankings();
         res.json({ message: "기여가 최종 반려되었습니다." });
     } catch (error) {
         res.status(500).json({ message: "반려 실패", error: error.message });
@@ -11417,57 +11214,18 @@ app.post('/api/marker-comments', verifyToken, async (req, res) => {
             await logActivity('comment', req.user.username, req.user.position || '', castleName, { castle_id: castle_id.toString() }, req.user.userId);
         } catch (_) {}
 
-        // 💬 의견 점수 부여 (30자 이상 & 일 5회 한도 & 자기 사료 제외)
         let pointAwarded = false;
         try {
-            const trimmedText = text.trim();
-            const minLen  = RANK_CONFIG.limits.commentMinLength; // 30
-            const dailyMax = RANK_CONFIG.limits.dailyComments;   // 5
-            if (trimmedText.length >= minLen) {
-                // 오늘 이미 몇 번 점수를 받았는지 확인
-                const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
-                const markerAuthorIds = [req.user.userId];
-                const markerAuthorObjectId = toObjectId(req.user.userId);
-                if (markerAuthorObjectId) markerAuthorIds.push(markerAuthorObjectId);
-                const [todayMarkerComments, todayHistoryComments] = await Promise.all([
-                    collections.markerComments.countDocuments({
-                        author_id: { $in:markerAuthorIds },
-                        created_at: { $gte: todayStart },
-                        _id: { $ne: result.insertedId },  // 방금 insert 제외
-                        scored: true
-                    }),
-                    collections.historyComments.countDocuments({
-                        author_id: { $in:markerAuthorIds },
-                        created_at: { $gte:todayStart },
-                        scored:true
-                    })
-                ]);
-                const todayComments = todayMarkerComments + todayHistoryComments;
-                if (todayComments < dailyMax) {
-                    // 자기 사료 여부 확인
-                    const castleOwner = await collections.castle.findOne(
-                        { _id: toObjectId(castle_id) },
-                        { projection: { author_id: 1, author: 1 } }
-                    );
-                    const isSelfCastle = castleOwner && (
-                        String(castleOwner.author_id) === String(req.user.userId) ||
-                        castleOwner.author === req.user.username
-                    );
-                    if (!isSelfCastle) {
-                        await collections.users.updateOne(
-                            { _id: toObjectId(req.user.userId) },
-                            { $inc: { commentScore: RANK_CONFIG.scoreWeights.commentCount } }
-                        );
-                        // 점수 부여 표시 (일일 한도 카운트용)
-                        await collections.markerComments.updateOne(
-                            { _id: result.insertedId },
-                            { $set: { scored: true } }
-                        );
-                        pointAwarded = true;
-                    }
-                }
-            }
-        } catch (_) {}
+            const castleOwner = await collections.castle.findOne(
+                { _id:toObjectId(castle_id) }, { projection:{ author_id:1, author:1, createdByUserId:1, createdBy:1 } }
+            );
+            const isOwnRecord = castleOwner && (
+                String(castleOwner.author_id || castleOwner.createdByUserId || '') === String(req.user.userId)
+                || (castleOwner.author || castleOwner.createdBy) === req.user.username
+            );
+            if (castleOwner) pointAwarded = await awardHistorianOpinion(req.user, comment.text, isOwnRecord,
+                collections.markerComments, result.insertedId, comment.created_at);
+        } catch (error) { console.error('지도 마커 의견 공적 지급 실패:', error.message); }
 
         res.json({ ...comment, _id: result.insertedId, pointAwarded });
     } catch (error) {
@@ -11562,12 +11320,8 @@ app.get('/api/historians/:identifier', async (req, res) => {
             totalVotes += Number(item.votes || 0);
         });
         const approvedCount = byStatus.approved || 0;
-        const score = contributions.length * RANK_CONFIG.scoreWeights.submitCount
-            + approvedCount * RANK_CONFIG.scoreWeights.approvedCount
-            + totalVotes
-            + Number(user.reviewScore || 0)
-            + Number(user.approvalScore || 0)
-            + Number(user.attendancePoints || 0);
+        const standing = await getHistorianStanding(user._id);
+        const totalScore = standing?.totalScore ?? 0;
 
         const mapPoints = contributions
             .filter(item => item.lat != null && item.lng != null && Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng)))
@@ -11631,14 +11385,15 @@ app.get('/api/historians/:identifier', async (req, res) => {
             user: {
                 _id: String(user._id), username: user.username,
                 displayName: user.historianProfile?.displayName || user.username,
-                position: getDesignatedPosition(user) || user.position || '', joinedAt: user.createdAt || user.joinedAt || null,
+                position: standing?.position || getDesignatedPosition(user) || user.position || '', joinedAt: user.createdAt || user.joinedAt || null,
                 avatarUrl: user.historianProfile?.avatarUrl || '',
                 bio: user.historianProfile?.bio || '',
                 specialties: user.historianProfile?.specialties || [],
                 focusRegions: user.historianProfile?.focusRegions || [],
                 website: user.historianProfile?.website || ''
             },
-            stats: { total: contributions.length, approved: approvedCount, byStatus, byCategory, totalVotes, score },
+            stats: { total: standing?.totalCount ?? contributions.length, approved: standing?.approvedCount ?? approvedCount,
+                byStatus, byCategory, totalVotes:standing?.totalVotes ?? totalVotes, score:totalScore, totalScore },
             contributions: contributions.map(item => ({ ...item, _id: String(item._id) })),
             mapPoints,
             heroes,

@@ -3008,7 +3008,8 @@
                     "rank name name name score score"
                     "position position position position position position"
                     "submitted submitted recommended recommended participation participation"
-                    "approved approved reviewed reviewed attendance attendance";
+                    "approved approved reviewed reviewed attendance attendance"
+                    "opinions opinions approvals approvals . .";
                 gap: 8px;
                 padding: 13px;
                 border: 1px solid rgba(220,185,118,.18);
@@ -3110,12 +3111,16 @@
             .officer-approved { grid-area: approved; }
             .officer-reviewed { grid-area: reviewed; }
             .officer-attendance { grid-area: attendance; }
+            .officer-opinions { grid-area: opinions; }
+            .officer-approvals { grid-area: approvals; }
             .officer-submitted::before { content: "사료 제출"; }
             .officer-recommended::before { content: "추천"; }
             .officer-participation::before { content: "투표 참여"; }
             .officer-approved::before { content: "승인"; }
             .officer-reviewed::before { content: "검토"; }
             .officer-attendance::before { content: "출석"; }
+            .officer-opinions::before { content: "의견·인물평"; }
+            .officer-approvals::before { content: "승인 업무"; }
 
             .modal-content { width: calc(100% - 16px); max-height: 92dvh; padding: 16px 14px 86px; }
             .hero-detail-hero { align-items: flex-start; }
@@ -3216,9 +3221,51 @@
             #ranking-adfit { right: 20px; }
             #ranking-adfit-left { left: 20px; }
         }
+
+        body.ranking-work-embed {
+            margin: 0;
+            padding: 0;
+            min-height: 100vh;
+            background: #121722;
+        }
+        .ranking-work-embed :is(.popup-header, #contentContainer > .header, .tab-menu, #ranking-adfit, #ranking-adfit-left) {
+            display: none;
+        }
+        .ranking-work-embed #contentContainer {
+            width: 100%;
+            margin: 0;
+            border: 0;
+            box-shadow: none;
+        }
+        .ranking-work-embed #contributions-tab { padding: 12px; }
+        .ranking-work-embed #contributions-tab > .section-heading { display: none; }
+        .ranking-work-embed.ranking-opinions #hero-ranking-tab { padding: 10px; }
+        .ranking-work-embed.ranking-opinions .hero-ranking-search { position: static; }
+        .ranking-work-embed.ranking-opinions .hero-vote-game { padding: 0; }
+        .ranking-work-embed.ranking-opinions .hero-vote-game.open { display: flex; }
+        .ranking-work-embed.ranking-opinions .hero-vote-game-card {
+            width: 100%; height: 100dvh; min-height: 0; max-height: 100dvh;
+            padding-bottom: 0; overflow: hidden; border-radius: 0;
+        }
+        .ranking-work-embed.ranking-opinions .hero-vote-game-scroll {
+            flex: 1; min-height: 0; overflow-y: auto;
+        }
+        .ranking-work-embed.ranking-opinions .hero-vote-game-actions { flex-shrink: 0; padding: 0; }
+        .ranking-work-embed.ranking-opinions .hero-game-vote-dock {
+            position: static; max-height: none; padding: 8px 12px;
+        }
+        .ranking-work-embed.ranking-opinions .hero-game-adfit { display: none; }
+        .ranking-work-embed.ranking-opinions #hero-ranking-tab :is(.section-heading, .hero-ranking-summary,
+            .hero-podium-section-title, .hero-podium, #ranking-mobile-search-adfit) { display: none; }
+        .ranking-work-embed .modal-content {
+            width: calc(100% - 16px);
+            max-height: 90vh;
+            margin: 4vh auto;
+            padding: 16px;
+        }
     </style>
 <link rel="stylesheet" href="/public/assets/historian-ranks.css?v=2">
-<script src="/public/assets/historian-ranks.js?v=1"></script>
+<script src="/public/assets/historian-ranks.js?v=4"></script>
 </head>
 <body>
     <!-- 🚩 [추가] 팝업 전용 헤더 -->
@@ -3272,7 +3319,7 @@
                                 <th>직급</th>
                                 <th style="text-align: right;">승인건수</th>
                                 <th style="text-align: right;">승인점수</th>
-                                <th style="text-align: right;">사료외</th>
+                                <th style="text-align: right;">기타 공적</th>
                                 <th style="text-align: right;">공적</th>
                             </tr>
                         </thead>
@@ -3288,7 +3335,7 @@
                 <div class="section-heading">
                     <div>
                         <h3>일반 사관 랭킹</h3>
-                        <p>사료 제출, 추천받은 수, 투표 참여, 승인과 검토를 공적으로 합산합니다.</p>
+                        <p>사료 제출, 받은 추천, 검토·승인, 의견·인물평, 출석을 공적에 합산합니다. 투표 참여는 횟수로 표시합니다.</p>
                     </div>
                 </div>
                 <div class="officer-ranking-tools">
@@ -3303,12 +3350,14 @@
                                 <th class="sortable" data-sort="rank">순위</th>
                                 <th class="sortable" data-sort="username">사관명</th>
                                 <th class="sortable" data-sort="position">직급</th>
-                                <th class="sortable" data-sort="submitted_count" style="text-align: right;">사료제출 (×3)</th>
-                                <th class="sortable" data-sort="recommended_count" style="text-align: right;">추천받은수 (×1)</th>
-                                <th class="sortable" data-sort="vote_participation_count" style="text-align: right;">투표참여 (×1)</th>
-                                <th class="sortable" data-sort="approved_count" style="text-align: right;">승인된건수 (×10)</th>
-                                <th class="sortable" data-sort="reviewed_count" style="text-align: right;">검토 (×5)</th>
-                                <th class="sortable" data-sort="attendance_count" style="text-align: right;">출석 (×1)</th>
+                                <th class="sortable" data-sort="submitted_count" style="text-align: right;">사료 제출</th>
+                                <th class="sortable" data-sort="recommended_count" style="text-align: right;">받은 추천</th>
+                                <th class="sortable" data-sort="vote_participation_count" style="text-align: right;">투표 참여</th>
+                                <th class="sortable" data-sort="approved_count" style="text-align: right;">승인된 사료</th>
+                                <th class="sortable" data-sort="reviewed_count" style="text-align: right;">검토</th>
+                                <th class="sortable" data-sort="attendance_count" style="text-align: right;">출석</th>
+                                <th class="sortable" data-sort="opinion_score" style="text-align: right;">의견·인물평</th>
+                                <th class="sortable" data-sort="approval_score" style="text-align: right;">승인 업무</th>
                                 <th class="sortable" data-sort="score" style="text-align: right;">공적</th>
                             </tr>
                         </thead>
@@ -3361,6 +3410,7 @@
                         <button type="button" class="hero-filter-chip active" data-filter="all" aria-pressed="true">전체</button>
                     </div>
                     <button type="button" id="heroRankingSearchClear" class="btn-secondary">초기화</button>
+                    <button type="button" id="heroRankingRandomVote" class="btn-secondary" hidden>랜덤 투표</button>
                 </div>
                 <div class="regular-officers-container">
                     <table id="heroRankingTable" class="regular-officers-table">
@@ -3574,6 +3624,11 @@
             markRankingPerf('window load 완료');
             console.info('💡 [RankPerf] 전체 표 보기: rankingPerfReport() / 기록 초기화: rankingPerfReset()');
         }, { once: true });
+        const embeddedOfficerWork = window.parent !== window
+            && new URLSearchParams(location.search).get('embed') === 'map';
+        if (embeddedOfficerWork) document.body.classList.add('ranking-work-embed');
+        const officerOpinions = new URLSearchParams(location.search).get('view') === 'opinions';
+        if (officerOpinions) document.body.classList.add('ranking-opinions');
         const _rankingIsMobile = window.matchMedia('(max-width: 768px)').matches;
         if (_rankingIsMobile) {
             document.getElementById('ranking-adfit')?.remove();
@@ -3603,7 +3658,7 @@
         }
 
         function observeRankingAds() {
-            if (_rankingAdsObserved) return;
+            if (embeddedOfficerWork || _rankingAdsObserved) return;
             _rankingAdsObserved = true;
             const adHosts = [...document.querySelectorAll(
                 '.hero-game-adfit, #ranking-mobile-search-adfit, #ranking-mobile-hero-detail-adfit, #ranking-adfit, #ranking-adfit-left'
@@ -4079,44 +4134,8 @@
             });
         }
 
-        // 직급명을 구체적으로 표시하는 함수
-        function getDetailedPosition(score, rank = null) {
-            // 동일한 기준을 server.js / index.html의 calculateRealtimePosition과 맞춥니다.
-            // 정1품~종2품(재상급)은 순위와 결합되어 결정되므로 여기서는 점수 기준만 적용된 이름을 반환합니다.
-            if (score >= 2600) return '정3품 수찬관(修撰官)';
-            if (score >= 2100) return '종3품 직수찬관(直修撰官)';
-            if (score >= 1700) return '정4품 사관수찬(史館修撰)';
-            if (score >= 1400) return '종4품 시강학사(侍講學士)';
-            if (score >= 1100) return '정5품 기거주(起居注)';
-            if (score >= 850)  return '종5품 기거사(起居舍)';
-            if (score >= 650)  return '정6품 기거랑(起居郞)';
-            if (score >= 450)  return '종6품 기거도위(起居都尉)';
-            if (score >= 300)  return '정7품 수찬(修撰)';
-            if (score >= 200)  return '종7품 직문한(直文翰)';
-            if (score >= 120)  return '정8품 주서(注書)';
-            if (score >= 60)   return '종8품 검열(檢閱)';
-            if (score >= 30)   return '정9품 정자(正字)';
-            return '종9품 수분권지(修分權知)';
-        }
-
-        // DB에 구 형식(품계 없음)으로 저장된 직급에 품계를 붙여주는 함수
-        const POSITION_RANK_MAP = {
-            '감수국사': '정1품 감수국사', '판사관사': '종1품 판사관사',
-            '수국사': '정2품 수국사',     '동수국사': '종2품 동수국사',
-            '수찬관': '정3품 수찬관',     '직수찬관': '종3품 직수찬관',
-            '사관수찬': '정4품 사관수찬', '시강학사': '종4품 시강학사',
-            '기거주': '정5품 기거주',     '기거사': '종5품 기거사',
-            '기거랑': '정6품 기거랑',     '기거도위': '종6품 기거도위',
-            '수찬': '정7품 수찬',         '직문한': '종7품 직문한',
-            '주서': '정8품 주서',         '검열': '종8품 검열',
-            '정자': '정9품 정자',         '수분권지': '종9품 수분권지',
-            '백성': '백성'
-        };
-        function normalizePosition(pos) {
-            if (!pos) return '종9품 수분권지';
-            if (/^(정|종)[0-9]품/.test(pos)) return pos;
-            return POSITION_RANK_MAP[pos] || pos;
-        }
+        const getDetailedPosition = score => HistorianRanks.positionForScore(score);
+        const normalizePosition = position => HistorianRanks.normalizePosition(position) || getDetailedPosition(0);
 
         // 재상급 사관인지 확인하는 함수 — 서버가 isMinister 플래그를 정확히 계산해서 내려줌
         // (종2품 이상 점수 + 상위 4명 조건은 서버에서 처리)
@@ -4155,16 +4174,16 @@
                     const badge = isAdmin
                         ? '<span style="font-size:9px;background:#8e44ad;color:#fff;border-radius:3px;padding:0 3px;margin-left:4px;">관리자</span>'
                         : isDesignated ? '<span style="font-size:9px;background:#c0392b;color:#fff;border-radius:3px;padding:0 3px;margin-left:4px;">지정</span>' : '';
-                    const nonSubmitScore = (user.approvedCount || 0) * 10
-                        + (user.totalVotes || 0) + (user.reviewScore || 0) + (user.attendancePoints || 0);
+                    const totalScore = user.totalScore ?? user.score ?? 0;
+                    const otherScore = totalScore - (user.scoreBreakdown?.approvals ?? user.approvalScore ?? 0);
                     row.innerHTML = `
                         <td style="font-weight:bold;color:#f1c40f;">${user.rank || (index + 1)}</td>
                         <td style="font-weight:bold;${isCurrentUser ? 'color:#f1c40f;' : ''}">${user.username}${isCurrentUser ? ' 👑' : ''}${badge}</td>
                         <td style="font-weight:bold;color:#e67e22;">${window.HistorianRanks.render(user.position || getDetailedPosition(user.score || 0)).outerHTML}</td>
                         <td style="text-align:right;">${user.approvedByCount || 0}</td>
                         <td style="text-align:right;">${user.approvalScore || 0}</td>
-                        <td style="text-align:right;">${nonSubmitScore}</td>
-                        <td style="text-align:right;font-weight:bold;color:#f1c40f;">${user.score || 0}</td>`;
+                        <td style="text-align:right;">${otherScore}</td>
+                        <td style="text-align:right;font-weight:bold;color:#f1c40f;">${totalScore}</td>`;
                     frag.appendChild(row);
                 });
                 ministersTableBody.appendChild(frag);
@@ -4225,7 +4244,7 @@
                 const ministersTableBody = document.getElementById('ministersTableBody');
                 const regularTableBody = document.getElementById('rankingTableBody');
                 ministersTableBody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: #e74c3c;">${errorMessage}</td></tr>`;
-                regularTableBody.innerHTML = `<tr><td colspan="10" style="text-align: center; color: #e74c3c;">${errorMessage}</td></tr>`;
+                regularTableBody.innerHTML = `<tr><td colspan="12" style="text-align: center; color: #e74c3c;">${errorMessage}</td></tr>`;
                 
                 // 모바일 디버깅을 위한 추가 정보 표시
                 if (/Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)) {
@@ -4287,6 +4306,14 @@
                         aVal = a.approvedByCount || 0;
                         bVal = b.approvedByCount || 0;
                         break;
+                    case 'opinion_score':
+                        aVal = a.scoreBreakdown?.opinions || 0;
+                        bVal = b.scoreBreakdown?.opinions || 0;
+                        break;
+                    case 'approval_score':
+                        aVal = a.scoreBreakdown?.approvals || 0;
+                        bVal = b.scoreBreakdown?.approvals || 0;
+                        break;
                     case 'attendance_count':
                         aVal = a.attendancePoints || 0;
                         bVal = b.attendancePoints || 0;
@@ -4322,7 +4349,7 @@
             if (filteredRankingData.length === 0) {
                 const row = document.createElement('tr');
                 const cell = document.createElement('td');
-                cell.colSpan = 10;
+                cell.colSpan = 12;
                 cell.textContent = query ? '검색 결과가 없습니다.' : '일반 사관이 없습니다.';
                 cell.style.textAlign = 'center';
                 cell.style.color = '#95a5a6';
@@ -4344,26 +4371,21 @@
                 row.className = `officer-rank-row ${userClass}`.trim();
                 const displayPosition = user.position || getDetailedPosition(user.score || 0);
 
-                const submittedScore = (user.totalCount || 0) * 3;
-                const votesScore = (user.totalVotes || 0) * 1;
-                const voteParticipationCount = user.voteParticipationCount || 0;
-                const voteParticipationScore = user.voteParticipationScore ?? voteParticipationCount;
-                const approvedScore = (user.approvedCount || 0) * 10;
-                const attendanceScore = (user.attendancePoints || 0) * 1;
-                const reviewScore = user.reviewScore || 0;
-                const reviewCount = user.reviewedCount || Math.round(reviewScore / 5) || 0;
+                const breakdown = user.scoreBreakdown || {};
 
                 row.innerHTML = `
                     <td class="officer-rank ${rankClass} ${userClass}">${displayRank}</td>
                     <td class="officer-name ${userClass}">${user.username}${isCurrentUser ? ' 👑' : ''}</td>
                     <td class="officer-position ${userClass}">${window.HistorianRanks.render(displayPosition).outerHTML}</td>
-                    <td class="officer-metric officer-submitted ${userClass}">${submittedScore}<small>(${user.totalCount || 0}건)</small></td>
-                    <td class="officer-metric officer-recommended ${userClass}">${votesScore}<small>(${user.totalVotes || 0}회)</small></td>
-                    <td class="officer-metric officer-participation ${userClass}">${voteParticipationScore}<small>(${voteParticipationCount}회)</small></td>
-                    <td class="officer-metric officer-approved ${userClass}">${approvedScore}<small>(${user.approvedCount || 0}건)</small></td>
-                    <td class="officer-metric officer-reviewed ${userClass}">${reviewScore}<small>(${reviewCount}건)</small></td>
-                    <td class="officer-metric officer-attendance ${userClass}">${attendanceScore}<small>(${user.attendancePoints || 0}회)</small></td>
-                    <td class="officer-score ${rankClass} ${userClass}"><strong>${user.score || 0}</strong></td>
+                    <td class="officer-metric officer-submitted ${userClass}">${breakdown.submissions ?? 0}<small>(${user.totalCount || 0}건)</small></td>
+                    <td class="officer-metric officer-recommended ${userClass}">${breakdown.recommendations ?? 0}<small>(${user.totalVotes || 0}회)</small></td>
+                    <td class="officer-metric officer-participation ${userClass}">${user.voteParticipationCount || 0}회</td>
+                    <td class="officer-metric officer-approved ${userClass}">${breakdown.approvedSubmissions ?? 0}<small>(${user.approvedCount || 0}건)</small></td>
+                    <td class="officer-metric officer-reviewed ${userClass}">${breakdown.reviews ?? 0}<small>(${user.reviewedCount || 0}건)</small></td>
+                    <td class="officer-metric officer-attendance ${userClass}">${breakdown.attendance ?? 0}<small>(${user.attendancePoints || 0}회)</small></td>
+                    <td class="officer-metric officer-opinions ${userClass}">${breakdown.opinions ?? 0}</td>
+                    <td class="officer-metric officer-approvals ${userClass}">${breakdown.approvals ?? 0}</td>
+                    <td class="officer-score ${rankClass} ${userClass}"><strong>${user.totalScore ?? user.score ?? 0}</strong></td>
                 `;
                 frag.appendChild(row);
             });
@@ -6069,6 +6091,7 @@
         const escapeContributionText = value => String(value ?? '').replace(/[&<>"']/g, char => ({
             '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
         }[char]));
+        let contributionPermissions;
         async function loadContributions() {
             try {
                 const searchText = document.getElementById('searchInput').value.toLowerCase();
@@ -6091,6 +6114,7 @@
                 
                 // 토큰에서 username 추출
                 let currentUsername = null;
+                let account = {};
                 try {
                     // UTF-8 디코딩 지원
                     const base64Url = token.split('.')[1];
@@ -6098,7 +6122,8 @@
                     const jsonPayload = decodeURIComponent(atob(base64).split('').map(function(c) {
                         return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
                     }).join(''));
-                    currentUsername = JSON.parse(jsonPayload).username;
+                    account = JSON.parse(jsonPayload);
+                    currentUsername = account.username;
                 } catch (e) {
                     console.error('토큰 파싱 실패:', e);
                 }
@@ -6118,9 +6143,12 @@
                 
                 console.log('📚 사료 데이터 로딩...');
                 
-                const response = await fetch(`${API_BASE_URL}/contributions?status=all`, {
-                    headers: { 'Authorization': 'Bearer ' + token }
-                });
+                const headers = { Authorization: 'Bearer ' + token };
+                const [response, workProfile] = await Promise.all([
+                    fetch(`${API_BASE_URL}/contributions?status=${encodeURIComponent(statusFilter)}`, { headers }),
+                    !account.isGuest ? fetch(`${API_BASE_URL}/officers/me/work`, { headers }).catch(() => null) : null
+                ]);
+                contributionPermissions = workProfile?.ok ? { token, ...await workProfile.json() } : null;
                 
                 if (!response.ok) {
                     throw new Error('HTTP error! status: ' + response.status);
@@ -6136,6 +6164,16 @@
                     filteredContributions = filteredContributions.filter(item => item.username === currentUsername || item.submittedBy?.username === currentUsername);
                 }
                 
+                const work = urlParams.get('work');
+                if ((work === 'review' && statusFilter === 'pending') || (work === 'approval' && statusFilter === 'reviewed')) {
+                    const own = item => item.userId != null && account.userId != null
+                        ? String(item.userId) === String(account.userId)
+                        : item.username === currentUsername || item.submittedBy?.username === currentUsername;
+                    if (work === 'review' || !contributionPermissions?.admin) {
+                        filteredContributions = filteredContributions.filter(item => !own(item));
+                    }
+                }
+
                 // 2. 상태 필터
                 if (statusFilter !== 'all') {
                     filteredContributions = filteredContributions.filter(item => item.status === statusFilter);
@@ -6344,6 +6382,7 @@
                 // 투표 및 승인 버튼 표시 여부
                 const token = localStorage.getItem('token') || sessionStorage.getItem('token');
                 let currentUsername = '';
+                let currentUserId;
                 let userRole = '';
                 let userPosition = '';
                 let isGuestUser = false;
@@ -6359,6 +6398,7 @@
                         const payload = JSON.parse(jsonPayload);
                         
                         currentUsername = payload.username;
+                        currentUserId = payload.userId;
                         userRole = payload.role;
                         userPosition = payload.position || '';
                         isGuestUser = !!payload.isGuest;
@@ -6370,29 +6410,14 @@
                     }
                 }
                 
-                // 🚩 [수정] position 기반 권한 확인
-                // 검토 권한: 시강학사(종4품) ~ 수찬관(정3품) - 상급 사관
-                const reviewerPositions = [
-                    '시강학사', '사관수찬', '직수찬관', '수찬관'  // 종4품~정3품 (상급 사관)
-                ];
-                // 승인 권한: 동수국사(종2품) ~ 감수국사(정1품) - 재상급 (검토 없이 바로 승인 가능)
-                const approverPositions = ['동수국사', '수국사', '판사관사', '감수국사'];
-                
-                // 본인이 작성한 사료가 아니고 승인되지 않은 경우 추천 버튼 표시
-                const isOwnContribution = originalSubmitter === currentUsername;
-                console.log('🔍 [ranking.html 권한 체크]');
-                console.log('  - currentUsername:', currentUsername);
-                console.log('  - submitter:', submitter);
-                console.log('  - isOwnContribution:', isOwnContribution);
-                console.log('  - userPosition:', userPosition);
-                console.log('  - status:', selectedContribution.status);
-                console.log('  - reviewerPositions.includes:', reviewerPositions.includes(userPosition));
-                
-                const isAdminRole = userRole === 'admin' || userRole === 'superuser';
+                const isOwnContribution = selectedContribution.userId != null && currentUserId != null
+                    ? String(selectedContribution.userId) === String(currentUserId) : originalSubmitter === currentUsername;
+                const permission = contributionPermissions?.token === token ? contributionPermissions : null;
+                const isAdminRole = permission ? permission.admin : userRole === 'admin' || userRole === 'superuser';
                 const canVote = !isOwnContribution && selectedContribution.status === 'pending' && !isGuestUser;
-                const canReview = (isAdminRole || reviewerPositions.includes(userPosition) || (isTranslation && approverPositions.some(pos => userPosition.includes(pos)))) && selectedContribution.status === 'pending' && !isOwnContribution;
-                const positionMatches = (pos, list) => list.some(p => pos && pos.includes(p));
-                const canApprove = (isAdminRole || positionMatches(userPosition, approverPositions))
+                const canReview = !isGuestUser && (permission ? permission.review !== null : isAdminRole || HistorianRanks.canReview(userPosition))
+                    && selectedContribution.status === 'pending' && !isOwnContribution;
+                const canApprove = !isGuestUser && (permission ? permission.approval !== null : isAdminRole || HistorianRanks.canApprove(userPosition))
                     && (selectedContribution.status === 'reviewed' || selectedContribution.status === 'pending')
                     && (!isTranslation || isAdminRole || selectedContribution.status === 'reviewed')
                     && (!isOwnContribution || isAdminRole);
@@ -6785,14 +6810,15 @@
 
         // 🚩 index.html(지도)에 사료 상태 변경 알림 — 사관 사료 마커 즉시 갱신
         function notifyOpenerContributionChanged(contributionId, newStatus, history = null, translationTarget = null) {
-            if (window.opener && !window.opener.closed) {
-                window.opener.postMessage({
+            const mapWindow = embeddedOfficerWork ? window.parent : window.opener;
+            if (mapWindow && !mapWindow.closed) {
+                mapWindow.postMessage({
                     type: 'contributionReviewed',
                     contributionId,
                     newStatus,
                     history,
                     translationTarget
-                }, '*');
+                }, location.origin);
                 console.log(`✅ [ranking.html → index.html] 사료 상태 변경 알림: ${contributionId} → ${newStatus}`);
             }
         }
@@ -6963,17 +6989,45 @@
             // 상단 X 버튼을 눌렀을 때만 닫힌다.
         });
 
+        if (embeddedOfficerWork) {
+            window.addEventListener('message', event => {
+                if (event.origin === location.origin && event.source === window.parent
+                    && event.data?.type === 'historian-work:refresh') void loadContributions();
+            });
+        }
+
         // 초기 로드
 
         document.addEventListener('DOMContentLoaded', async () => {
             const initialFlowTimer = startRankingPerf('랭킹 초기화 전체 흐름');
+            if (officerOpinions) {
+                const randomButton = document.getElementById('heroRankingRandomVote');
+                randomButton.hidden = false;
+                randomButton.addEventListener('click', async () => {
+                    randomButton.disabled = true;
+                    try {
+                        const candidate = await loadQuickHeroVoteCandidate();
+                        _heroVoteGameAutoOpened = false;
+                        if (!openHeroVoteGameWithCandidate(candidate)) {
+                            await scheduleHeroRankingsBackgroundLoad();
+                            openHeroVoteGameOnce();
+                        }
+                    } finally {
+                        randomButton.disabled = false;
+                    }
+                });
+            }
             document.getElementById('rankingAuthBtn')?.addEventListener('click', handleRankingAuthAction);
             updateRankingAuthBar();
             const urlParams = new URLSearchParams(window.location.search);
             const contributionId = urlParams.get('contributionId');
             const requestedTab = urlParams.get('tab');
+            const workKind = urlParams.get('work');
+            if (workKind === 'review' || workKind === 'approval') {
+                document.getElementById('statusFilter').value = workKind === 'review' ? 'pending' : 'reviewed';
+            }
             // 전체 랭킹은 백그라운드에서 받고, 첫 카드 후보는 가벼운 별도 요청으로 먼저 연다.
-            await ensureRankingGuestSession();
+            if (!embeddedOfficerWork) await ensureRankingGuestSession();
             let quickCandidate = null;
             if (!contributionId && requestedTab !== 'contributions') {
                 quickCandidate = await loadQuickHeroVoteCandidate();
@@ -6982,6 +7036,9 @@
             updateRankingAuthBar();
 
             // 빠른 후보를 구하지 못했거나 이름 기반 구형 딥링크일 때만 전체 목록을 먼저 받는다.
+            if (officerOpinions) {
+                document.querySelector('.tab-button[data-tab="hero-ranking"]')?.click();
+            }
             if (!contributionId && requestedTab !== 'contributions' && !quickCandidate) {
                 await scheduleHeroRankingsBackgroundLoad();
                 openHeroVoteGameOnce();

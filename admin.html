@@ -587,7 +587,9 @@
         }
     </style>
 <link rel="stylesheet" href="/public/assets/historian-ranks.css?v=2">
-<script src="/public/assets/historian-ranks.js?v=1"></script>
+<script src="/public/assets/historian-ranks.js?v=4"></script>
+<script defer src="/public/assets/seoyeon-dialogues.js?v=8"></script>
+<script defer src="/public/assets/seoyeon-admin.js?v=8"></script>
 </head>
 <body>
     <!-- 🚩 [추가] 팝업 전용 헤더 -->
@@ -680,6 +682,32 @@
                 <button id="saveInitialYearBtn" style="background: #3a7bd5; color: #fff; border: none; border-radius: 5px; padding: 6px 16px; font-size: 13px; cursor: pointer; font-weight: 600;">저장</button>
                 <span id="initialYearStatus" style="font-size: 12px; color: #7ec8a4; display:none;">✅ 저장되었습니다.</span>
             </div>
+
+            <details id="seoyeon-settings" style="margin:12px 0 18px;padding:14px 18px;border:1px solid #415369;border-radius:8px;background:#182534;">
+                <summary style="cursor:pointer;font-weight:700;color:#f0c060;">왕서연 대사 관리</summary>
+                <form id="seoyeon-settings-form" style="margin-top:12px;">
+                    <p><code>{{사관이름}} {{호칭}}, 안녕하세요!</code> → <strong>예시사관 판사관사님, 안녕하세요!</strong></p>
+                    <p>승급 대사에는 <code>{{이전직급}}</code>과 <code>{{새직급}}</code>을 넣을 수 있습니다.</p>
+                    <p style="font-size:.88em;">{{사관이름}}에는 로그인 아이디, {{호칭}}에는 현재 직급과 ‘님’이 들어갑니다.</p>
+                    <div id="seoyeon-portraits" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:14px;">
+                        <label for="seoyeon-global-portrait">기본 그림</label>
+                        <select id="seoyeon-global-portrait" disabled></select>
+                        <label for="seoyeon-portrait-file">그림 등록</label>
+                        <input type="file" id="seoyeon-portrait-file" accept="image/png,image/webp,image/jpeg" disabled>
+                        <small>3MB 이하 · PNG, WebP, JPG</small>
+                        <img id="seoyeon-portrait-preview" alt="선택한 왕서연 그림" style="width:64px;height:76px;object-fit:contain;" hidden>
+                    </div>
+                    <div id="seoyeon-flow-toolbar" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+                        <label for="seoyeon-script-group">안내 종류</label>
+                        <select id="seoyeon-script-group" disabled></select>
+                        <button type="button" id="seoyeon-flow-add" disabled>안내 추가</button>
+                        <button type="button" id="seoyeon-flow-remove" disabled>선택한 안내 삭제</button>
+                    </div>
+                    <div id="seoyeon-script-fields" style="margin:12px 0;"></div>
+                    <button type="submit" class="primary" id="save-seoyeon-script" disabled>안내 설정 저장</button>
+                    <span id="seoyeon-save-status" role="status" style="margin-inline-start:8px;"></span>
+                </form>
+            </details>
 
             <!-- Kakao AdFit 728×90 — 사이트 설정 하단 -->
             <div id="admin-site-settings-adfit" class="admin-adfit" aria-label="광고">
@@ -933,25 +961,6 @@
                 <option value="superuser">Superuser</option>
             </select>
             <select id="position">
-                <!-- 🚩 고려 사관 통합 18단계 직급표 (종9품→정1품) -->
-                <option value="수분권지">수분권지 (종9품)</option>
-                <option value="정자">정자 (정9품)</option>
-                <option value="검열">검열 (종8품)</option>
-                <option value="주서">주서 (정8품)</option>
-                <option value="직문한">직문한 (종7품)</option>
-                <option value="수찬">수찬 (정7품)</option>
-                <option value="기거도위">기거도위 (종6품)</option>
-                <option value="기거랑">기거랑 (정6품)</option>
-                <option value="기거사">기거사 (종5품)</option>
-                <option value="기거주">기거주 (정5품)</option>
-                <option value="시강학사">시강학사 (종4품)</option>
-                <option value="사관수찬">사관수찬 (정4품)</option>
-                <option value="직수찬관">직수찬관 (종3품)</option>
-                <option value="수찬관">수찬관 (정3품)</option>
-                <option value="동수국사">동수국사 (종2품)</option>
-                <option value="수국사">수국사 (정2품)</option>
-                <option value="판사관사">판사관사 (종1품)</option>
-                <option value="감수국사">감수국사 (정1품)</option>
             </select>
             <button type="submit">등록</button>
         </form>
@@ -995,25 +1004,10 @@
                         </select>
                     </div>
                     <div class="form-row">
-                        <label for="editPosition">직급 강제 지정 (정3품~종9품, 재상급 제외)</label>
+                        <label for="editPosition">직급 강제 지정 (수습~정3품)</label>
                         <select id="editPosition">
                             <!-- 자동(점수 기반) / 강제 지정 해제 -->
                             <option value="">자동 (점수 기반)</option>
-                            <!-- 정3품~종9품 -->
-                            <option value="수분권지">수분권지 (종9품)</option>
-                            <option value="정자">정자 (정9품)</option>
-                            <option value="검열">검열 (종8품)</option>
-                            <option value="주서">주서 (정8품)</option>
-                            <option value="직문한">직문한 (종7품)</option>
-                            <option value="수찬">수찬 (정7품)</option>
-                            <option value="기거도위">기거도위 (종6품)</option>
-                            <option value="기거랑">기거랑 (정6품)</option>
-                            <option value="기거사">기거사 (종5품)</option>
-                            <option value="기거주">기거주 (정5품)</option>
-                            <option value="시강학사">시강학사 (종4품)</option>
-                            <option value="사관수찬">사관수찬 (정4품)</option>
-                            <option value="직수찬관">직수찬관 (종3품)</option>
-                            <option value="수찬관">수찬관 (정3품)</option>
                         </select>
                         <small style="color:#95a5a6;">※ 재상급(정1~종2품)은 아래 '재상급 지정'을 사용하세요. '자동'으로 설정하면 점수 기반 직급이 적용되며 순위에 포함됩니다.</small>
                     </div>
@@ -1094,22 +1088,15 @@
             return `${date.getMonth() + 1}/${date.getDate()}`;
         };
 
-        // 🚩 [추가] 직급명을 구체적으로 표시하는 함수 (점수 기반, server.js/ranking.html과 동일 기준)
-        function getDetailedPosition(score) {
-            if (score >= 2600) return '정3품 수찬관';
-            if (score >= 2100) return '종3품 직수찬관';
-            if (score >= 1700) return '정4품 사관수찬';
-            if (score >= 1400) return '종4품 시강학사';
-            if (score >= 1100) return '정5품 기거주';
-            if (score >= 850)  return '종5품 기거사';
-            if (score >= 650)  return '정6품 기거랑';
-            if (score >= 450)  return '종6품 기거도위';
-            if (score >= 300)  return '정7품 수찬';
-            if (score >= 200)  return '종7품 직문한';
-            if (score >= 120)  return '정8품 주서';
-            if (score >= 60)   return '종8품 검열';
-            if (score >= 30)   return '정9품 정자';
-            return '종9품 수분권지';
+        for (const [id, ranks] of [
+            ['position', [...HistorianRanks.ministerRanks, ...HistorianRanks.automaticRanks]],
+            ['editPosition', HistorianRanks.automaticRanks]
+        ]) {
+            const select = document.getElementById(id);
+            for (const rank of [...ranks].reverse()) {
+                const title = rank.grade + ' ' + rank.name;
+                select.add(new Option(title, HistorianRanks.normalizePosition(title)));
+            }
         }
 
         let allUsers = []; // 🚩 [추가] 사용자 목록을 저장할 전역 변수
@@ -1216,10 +1203,10 @@
                     position = drFullNames[user.designated_rank];
                     positionBadge = `<span style="font-size:9px;background:#c0392b;color:#fff;border-radius:3px;padding:0 3px;margin-left:3px;" title="관리자 지정 재상급">재상지정</span>`;
                 } else if (user.designated_position) {
-                    position = user.designated_position === '기거주' ? '정5품 기거주' : user.designated_position;
+                    position = HistorianRanks.normalizePosition(user.designated_position, { legacyDesignation:true });
                     positionBadge = `<span style="font-size:9px;background:#e67e22;color:#fff;border-radius:3px;padding:0 3px;margin-left:3px;" title="관리자 지정 직급">직급지정</span>`;
                 } else {
-                    position = getDetailedPosition(score);
+                    position = user.currentPosition || HistorianRanks.positionForScore(score);
                 }
 
                 console.log(`사용자 ${user.username} 직급:`, position, '포인트:', score);
@@ -1846,7 +1833,7 @@
             document.getElementById('editEmail').value = user.email;
             document.getElementById('editRole').value = user.role;
             // designated_position이 있으면 그 값으로, 없으면 빈값(자동)
-            document.getElementById('editPosition').value = user.designated_position || '';
+            document.getElementById('editPosition').value = HistorianRanks.normalizePosition(user.designated_position, { legacyDesignation:true });
             document.getElementById('editDesignatedRank').value = user.designated_rank != null ? String(user.designated_rank) : '';
             document.getElementById('editPassword').value = ''; // 비밀번호 필드는 항상 비움
 

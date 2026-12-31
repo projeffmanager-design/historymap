@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>사관청 · 고려만리지도</title>
+    <link rel="stylesheet" href="/public/assets/historian-ranks.css?v=2">
+    <link rel="stylesheet" href="/public/assets/historian-office.css?v=25">
+    <script defer src="/public/assets/historian-ranks.js?v=4"></script>
+    <script defer src="/public/assets/seoyeon-dialogues.js?v=8"></script>
+    <script defer src="/public/assets/seoyeon-guide.js?v=27"></script>
+    <script type="module" src="/public/assets/historian-office.js?v=12"></script>
+</head>
+<body class="ho-page">
+    <header class="ho-header">
+        <div class="ho-brand"><a href="/">고려만리지도</a><span aria-hidden="true">/</span> 사관청</div>
+        <div class="ho-officer" id="ho-officer">
+            <strong id="ho-rank">수습 권무사관</strong>
+            <span id="ho-points">0P</span>
+            <progress id="ho-progress" value="0" max="100" aria-label="다음 직급 승급 진행률"></progress>
+            <small id="ho-next">0 / 100P → 정9품 정자</small>
+        </div>
+        <div class="ho-header-actions">
+            <button type="button" id="ho-ranks-btn" class="ho-button">직급 안내</button>
+            <button type="button" id="ho-tutorial" class="ho-button">튜토리얼 다시 보기</button>
+        </div>
+    </header>
+    <main class="ho-main">
+        <section class="ho-welcome">
+            <div>
+                <h1>사관청</h1>
+                <p id="ho-greeting">사료를 읽고, 근거를 찾아 고려의 기록을 함께 채워 주세요.</p>
+                <div class="ho-actions" id="ho-join" hidden><a class="ho-button ho-primary" href="/register.html" target="_top">사관으로 임관하기</a><a class="ho-button" href="/login.html?redirect=%2Fhistorian-office.html" target="_top">로그인</a></div>
+                <p id="ho-mode" class="ho-mode" role="status"></p>
+            </div>
+            <figure>
+                <img src="/public/assets/wang-seoyeon.webp" alt="" width="600" height="800">
+                <figcaption><strong>왕서연</strong><span>王書緣 · 사관청 보좌관</span></figcaption>
+            </figure>
+        </section>
+
+        <nav id="ho-departments" aria-label="연구 부서" class="ho-departments"></nav>
+        <div class="ho-workspace">
+            <article class="ho-scroll" id="ho-scroll" aria-labelledby="ho-mission-title">
+                <div class="ho-scroll-head">
+                    <span class="ho-seal" aria-hidden="true">史</span>
+                    <div><p class="ho-scroll-dept" id="ho-scroll-dept"></p><h2 id="ho-mission-title">안건 두루마리</h2></div>
+                    <span class="ho-reward" id="ho-reward"></span>
+                </div>
+                <p class="ho-source" id="ho-source"></p>
+                <blockquote id="ho-original" hidden></blockquote>
+                <p id="ho-brief"></p>
+                <div class="ho-scroll-actions">
+                    <button type="button" id="ho-accept" class="ho-button ho-primary" hidden>임무 수락</button>
+                    <button type="button" id="ho-reroll" class="ho-button">다른 안건 받기 (리롤)</button>
+                    <span id="ho-rerolls"></span>
+                </div>
+            </article>
+
+            <section class="ho-panel" id="ho-form-panel" aria-labelledby="ho-submit-title">
+                <h2 id="ho-submit-title">연구 보고서</h2>
+                <p id="ho-form-hint">조사 결과와 근거를 기록해 주세요.</p>
+                <div class="ho-actions ho-person-opinions" id="ho-person-opinions-row" hidden>
+                    <a id="ho-person-opinions" class="ho-button" href="/ranking.html?tab=hero-ranking&amp;view=opinions" target="_blank" rel="noopener">인물 사관의견 열기</a>
+                </div>
+                <form id="ho-form">
+                    <fieldset id="ho-person-date" hidden>
+                        <legend>영웅 연구 기록</legend>
+                        <div class="ho-coordinates">
+                            <label>연도<input name="recordYear" type="number" min="-10000" max="2100"></label>
+                            <label>기록 월(음력)<input name="recordMonth" type="number" min="1" max="12" value="1"></label>
+                        </div>
+                    </fieldset>
+                    <fieldset id="ho-coordinates" hidden>
+                        <legend>지도 위치</legend>
+                        <button type="button" id="ho-pick-location" class="ho-button" hidden>지도에서 위치 선택</button>
+                        <div class="ho-coordinates">
+                            <label>위도<input name="lat" type="number" inputmode="decimal" min="-90" max="90" step="any" placeholder="37.0000"></label>
+                            <label>경도<input name="lng" type="number" inputmode="decimal" min="-180" max="180" step="any" placeholder="127.0000"></label>
+                        </div>
+                    </fieldset>
+                    <label id="ho-title-field"><span id="ho-title-label">제안 제목</span><input name="name" maxlength="150" required></label>
+                    <label id="ho-record-source" hidden>출전<input name="recordSource" maxlength="200" placeholder="예: 고려사, 삼국사기, 고지도"></label>
+                    <fieldset id="ho-marker-fields" hidden>
+                        <legend>지도 마커 정보</legend>
+                        <label>지명 유형<select name="placeType">
+                            <option value="city">성/도시</option>
+                            <option value="natural_mountain">자연지물 · 산</option>
+                            <option value="natural_river">자연지물 · 강/호수</option>
+                            <option value="natural_sea">자연지물 · 바다</option>
+                            <option value="natural_tomb">자연지물 · 고분/묘</option>
+                            <option value="natural_temple">자연지물 · 사원/신전</option>
+                            <option value="natural_palace">자연지물 · 궁전</option>
+                            <option value="natural_mine">자연지물 · 광산</option>
+                            <option value="natural_port">자연지물 · 항구</option>
+                            <option value="natural_kiln">자연지물 · 가마/도요지</option>
+                            <option value="natural_farmland">자연지물 · 농경지</option>
+                            <option value="natural_hunting">자연지물 · 사냥터</option>
+                            <option value="natural_construction">자연지물 · 건설</option>
+                            <option value="natural_other">자연지물 · 기타</option>
+                        </select></label>
+                        <div id="ho-city-fields">
+                            <label>소속 국가<select name="countryId">
+                                <option value="">국가를 선택해 주세요</option>
+                                <option value="__new__">목록에 없는 국가 직접 입력</option>
+                            </select></label>
+                            <label id="ho-new-country" hidden>새 국가명<input name="newCountryName" maxlength="100"></label>
+                            <div class="ho-coordinates">
+                                <label>시작 연도<input name="markerStart" type="number" min="-10000" max="2100"></label>
+                                <label>종료 연도<input name="markerEnd" type="number" min="-10000" max="2100" placeholder="미상이면 비워두세요"></label>
+                            </div>
+                            <label class="ho-check"><input name="isCapital" type="checkbox"> 수도 여부</label>
+                        </div>
+                        <label>증거 유형<select name="evidenceType">
+                            <option value="geography">지형/기후 증거</option>
+                            <option value="oldmap">고지도 증거</option>
+                            <option value="literature">문헌 증거</option>
+                            <option value="other">기타 추론</option>
+                        </select></label>
+                    </fieldset>
+                    <label><span id="ho-content-label">연구 보고</span><textarea name="content" rows="4" maxlength="12000" required></textarea></label>
+                    <label id="ho-summary-field" hidden>요약<textarea name="summary" rows="2" maxlength="1500"></textarea></label>
+                    <label id="ho-evidence-field">고증 근거<textarea name="evidence" rows="2" maxlength="2000" required placeholder="사료명, 권·기사, 대조 자료, 판단 근거"></textarea></label>
+                    <label id="ho-reference-field" hidden>참고 URL<input name="referenceUrl" type="url" maxlength="2000" placeholder="관련 링크 (선택)"></label>
+                    <label id="ho-photo-field" hidden>상단 이미지 URL<input name="photoUrl" type="url" maxlength="2000" placeholder="이미지 직접 링크 (선택)"></label>
+                    <fieldset id="ho-person" hidden>
+                        <legend>신규 영웅 제안</legend>
+                        <label class="ho-check"><input name="createPerson" type="checkbox"> 승인 시 영웅 목록에 추가</label>
+                        <div id="ho-person-fields" hidden>
+                            <label>영웅 이름<input name="personName" maxlength="100"></label>
+                            <label>한자명<input name="personHanja" maxlength="100"></label>
+                            <label>영웅 유형<select name="personType">
+                                <option value="general">장군</option><option value="king">왕</option>
+                                <option value="emperor">황제</option><option value="president">대통령</option>
+                                <option value="civilian">문관</option><option value="hojok">호족</option>
+                                <option value="khan">칸</option><option value="brigand">도적</option>
+                            </select></label>
+                            <label>소속/국가<input name="personFaction" maxlength="100"></label>
+                            <div class="ho-coordinates">
+                                <label>활동 시작<input name="personYear" type="number" min="-10000" max="2100"></label>
+                                <label>활동 종료<input name="personEndYear" type="number" min="-10000" max="2100"></label>
+                            </div>
+                            <label>직함/요약<input name="personTitle" maxlength="150"></label>
+                        </div>
+                    </fieldset>
+                    <div class="ho-actions">
+                        <button type="button" class="ho-button" id="ho-example" hidden>모범 답안 자동 입력</button>
+                        <button type="submit" class="ho-button ho-primary" id="ho-submit">검수 요청</button>
+                    </div>
+                </form>
+                <p class="ho-status" id="ho-status" role="status"></p>
+                <div class="ho-actions" id="ho-receipt" hidden></div>
+            </section>
+        </div>
+    </main>
+    <dialog id="ho-ranks-dialog" class="ho-dialog" aria-labelledby="ho-rank-heading">
+        <form method="dialog"><button class="ho-button" aria-label="직급 안내 닫기">닫기</button></form>
+        <h2 id="ho-rank-heading">사관 직급 체계</h2>
+        <div id="ho-rank-list"></div>
+    </dialog>
+    <dialog id="ho-promotion" class="ho-dialog" aria-labelledby="ho-promotion-title">
+        <h2 id="ho-promotion-title">승급을 축하합니다</h2>
+        <p id="ho-promotion-rank"></p>
+        <form method="dialog"><button class="ho-button ho-primary">계속 연구하기</button></form>
+    </dialog>
+</body>
+</html>
