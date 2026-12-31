@@ -97,7 +97,8 @@ function updateControls() {
     element('accept').hidden = state.practice || !mission || done || accepted;
     element('accept').disabled = state.busy;
     for (const control of Array.from(fields)) control.disabled = state.busy || !mission || done || !accepted || (control.name && Boolean(control.closest('[hidden]')));
-    element('reroll').disabled = state.busy || !mission || done || !rerolls?.remaining;
+    const practiceExhausted = state.practice && mission?.index + 1 >= practiceMissions[state.dept].length;
+    element('reroll').disabled = state.busy || !mission || done || !rerolls?.remaining || practiceExhausted;
     element('rerolls').textContent = rerolls ? `오늘 남은 교체 ${rerolls.remaining} / ${rerolls.limit}회` : '';
     element('example').hidden = !state.practice;
     element('example').disabled = state.busy || !mission || done;
@@ -168,7 +169,7 @@ function renderMission() {
     const mode = state.practice ? '연습 점수는 이 브라우저에 저장되며 실제 공적에 반영되지 않습니다.' : '';
     element('mode').textContent = mode;
     element('scroll-dept').textContent = `${dept.office} · ${dept.label}`;
-    element('mission-title').textContent = mission?.title || '발급할 안건이 없습니다';
+    element('mission-title').textContent = mission?.title || '아직 받아보지 않은 안건이 없습니다';
     element('reward').textContent = mission ? `${state.practice ? '연습 ' : ''}+${mission.reward}P` : '';
     element('source').textContent = mission ? [mission.source, mission.year != null ? `${mission.year}년` : '',
         mission.year != null && mission.month ? `${mission.month}월` : ''].filter(Boolean).join(' · ') : '';
@@ -216,7 +217,8 @@ function loadCountries() {
 function demoMission() {
     const dept = state.dept;
     const entries = practiceMissions[dept];
-    const index = (practice.positions?.[dept] || 0) % entries.length;
+    const index = practice.positions?.[dept] || 0;
+    if (index >= entries.length) return null;
     const [title, original] = entries[index];
     return { id: `practice-${dept}-${index}`, index, title, original, source: '사관청 연습용 사료', reward: practiceReward };
 }
@@ -350,6 +352,7 @@ element('accept').addEventListener('click', () => run(async () => {
 
 element('reroll').addEventListener('click', () => run(async () => {
     if (state.practice) {
+        if (!state.mission || state.mission.index + 1 >= practiceMissions[state.dept].length) return;
         rerollState();
         practice.used = (practice.used || 0) + 1;
         practice.positions ??= {};
