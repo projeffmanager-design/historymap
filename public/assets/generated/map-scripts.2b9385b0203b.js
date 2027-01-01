@@ -3182,76 +3182,6 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
         sync();
     })();
 
-    function getMarkerCountryNameHistoryRecords(castle, activeHistoryRecord, fallbackCountryInfo) {
-        const countryIds = new Set();
-        const markerHistories = Array.isArray(castle?.history) ? castle.history : [];
-        const ownershipRanges = new Map();
-        const addOwnershipRange = (countryId, record) => {
-            if (!countryId) return;
-            const startYear = Number(record?.start_year ?? castle?.built_year ?? -999999);
-            const startMonth = Number(record?.start_month ?? castle?.built_month) || 1;
-            const endRaw = record?.end_year ?? castle?.destroyed_year;
-            const endYear = endRaw === null || endRaw === undefined || endRaw === '' ? null : Number(endRaw);
-            const endMonth = Number(record?.end_month ?? castle?.destroyed_month) || 12;
-            const key = String(countryId);
-            if (!ownershipRanges.has(key)) ownershipRanges.set(key, []);
-            ownershipRanges.get(key).push({
-                start: yearMonthToTotalMonths(startYear, startMonth),
-                end: Number.isFinite(endYear) ? yearMonthToTotalMonths(endYear, endMonth) : Infinity
-            });
-        };
-        markerHistories.forEach(record => addOwnershipRange(record?.country_id, record));
-        if (!markerHistories.length) {
-            addOwnershipRange(castle?.country_id || castle?.countryId || fallbackCountryInfo?._id, castle);
-        }
-        [activeHistoryRecord?.country_id, castle?.country_id, castle?.countryId, fallbackCountryInfo?._id]
-            .filter(Boolean).forEach(id => countryIds.add(String(id)));
-        markerHistories.forEach(record => {
-            if (record?.country_id) countryIds.add(String(record.country_id));
-        });
-        const records = [];
-        countryIds.forEach(countryId => {
-            const rawCountry = (countries || []).find(country => String(country._id || country.id) === countryId);
-            const phases = (Array.isArray(rawCountry?.history) ? rawCountry.history : [])
-                .slice().sort((a, b) => (
-                    Number(a.start_year ?? a.start ?? 0) - Number(b.start_year ?? b.start ?? 0) ||
-                    Number(a.start_month || 1) - Number(b.start_month || 1)
-                ));
-            if (!rawCountry || !phases.length) return;
-            phases.forEach(phase => {
-                const startYear = Number(phase.start_year ?? phase.start);
-                if (!Number.isFinite(startYear)) return;
-                const startMonth = Number(phase.start_month) || 1;
-                const endRaw = phase.end_year ?? phase.end;
-                const endYear = endRaw === null || endRaw === undefined || endRaw === '' ? null : Number(endRaw);
-                const endMonth = Number(phase.end_month) || 12;
-                const phaseStart = yearMonthToTotalMonths(startYear, startMonth);
-                const phaseEnd = Number.isFinite(endYear) ? yearMonthToTotalMonths(endYear, endMonth) : Infinity;
-                (ownershipRanges.get(countryId) || []).forEach(range => {
-                    const clippedStart = Math.max(phaseStart, range.start);
-                    const clippedEnd = Math.min(phaseEnd, range.end);
-                    if (clippedStart > clippedEnd) return;
-                    const clippedStartDate = totalMonthsToYearMonth(clippedStart);
-                    const clippedEndDate = Number.isFinite(clippedEnd) ? totalMonthsToYearMonth(clippedEnd) : null;
-                    records.push({
-                        _country_name_change: true,
-                        _country_transition_type: phase.transition_type === 'usurpation' ? 'usurpation' : 'continuation',
-                        _country_base_name: rawCountry.name || '',
-                        country_id: String(rawCountry._id || rawCountry.id),
-                        country_name: phase.name || rawCountry.name || '',
-                        name: `${phase.name || rawCountry.name || '국호 미상'}${phase.name_zh ? ` (${phase.name_zh})` : ''}`,
-                        notes: phase.description || phase.label || '',
-                        start_year: clippedStartDate.year,
-                        start_month: clippedStartDate.month,
-                        end_year: clippedEndDate?.year ?? null,
-                        end_month: clippedEndDate?.month ?? 12
-                    });
-                });
-            });
-        });
-        return records;
-    }
-
     const _odpSameNameCache = new Map();
     let _odpSameNameRequestId = 0;
     const _odpSameNameKey = value => String(value || '').normalize('NFKC').toLowerCase()
@@ -3528,46 +3458,23 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
         // ── 역사 기록 타임라인 ──
         const histSec = document.getElementById('odp-history-section');
         const tlEl = document.getElementById('odp-timeline');
-        const histories = Array.isArray(castle.history)
-            ? castle.history.slice().sort((a, b) => (a.start_year ?? -Infinity) - (b.start_year ?? -Infinity))
-            : [];
-        const countryNameHistoryRecords = getMarkerCountryNameHistoryRecords(castle, activeHistoryRecord, countryInfo);
-        const timelineRecords = [...histories, ...countryNameHistoryRecords].sort((a, b) => (
+        const histories = Array.isArray(castle.history) ? castle.history.slice().sort((a, b) =>
             yearMonthToTotalMonths(Number(a.start_year ?? -999999), Number(a.start_month) || 1)
-            - yearMonthToTotalMonths(Number(b.start_year ?? -999999), Number(b.start_month) || 1) ||
-            (a._country_name_change ? 1 : 0) - (b._country_name_change ? 1 : 0)
-        ));
-        if (timelineRecords.length > 0 || graphLinkedRecords.length > 0) {
+            - yearMonthToTotalMonths(Number(b.start_year ?? -999999), Number(b.start_month) || 1)
+        ) : [];
+        if (histories.length > 0 || graphLinkedRecords.length > 0) {
             histSec.style.display = '';
             const allCountries = (typeof countries !== 'undefined') ? countries : [];
-            const { year: detailMapYear, month: detailMapMonth } = getCurrentYearMonth();
-            const detailMapPoint = yearMonthToTotalMonths(detailMapYear, detailMapMonth);
-            let timelineHtml = timelineRecords.map((h, idx) => {
-                const recordStartPoint = yearMonthToTotalMonths(Number(h.start_year ?? -999999), Number(h.start_month) || 1);
-                const recordEndPoint = h.end_year === null || h.end_year === undefined || h.end_year === ''
-                    ? Infinity : yearMonthToTotalMonths(Number(h.end_year), Number(h.end_month) || 12);
-                const isActive = h._country_name_change
-                    ? detailMapPoint >= recordStartPoint && detailMapPoint <= recordEndPoint
-                    : (h === activeHistoryRecord);
+            let timelineHtml = histories.map(h => {
+                const isActive = h === activeHistoryRecord;
                 const sy = h.start_year != null ? `${h.start_year < 0 ? `기원전 ${Math.abs(h.start_year)}` : h.start_year}년` : '?';
                 const sm = h.start_month ? ` ${h.start_month}월` : '';
                 const ey = h.end_year != null ? `${h.end_year < 0 ? `기원전 ${Math.abs(h.end_year)}` : h.end_year}년` : '현재';
                 const em = h.end_month ? ` ${h.end_month}월` : '';
                 const period = `${sy}${sm} ~ ${ey}${em}`;
 
-                const rawHistoryCountry = allCountries.find(c => String(c._id || c.id) === String(h.country_id || ''));
-                const hCountry = rawHistoryCountry
-                    ? getEffectiveCountryInfo(rawHistoryCountry, h.start_year ?? builtY ?? 0, h.start_month || 1)
-                    : null;
-                // 마커에 직접 지정한 소속 행은 사용자가 선택한 국가 객체명을 그대로 표시한다.
-                // 이 행까지 시작 연도의 과거 국호로 치환하면, 아래에 별도로 합성되는 국호 변화
-                // 행과 중복되고 "고려를 입력했는데 후고구려로 보이는" 혼동이 생긴다.
-                const directCountry = rawHistoryCountry || hCountry;
-                const hCountryName = h._country_name_change
-                    ? `${h._country_base_name || hCountry?.name || h.country_name || ''} · 국가 이력`
-                    : (directCountry?.name || h.country_name || hCountry?.name || '');
-                const flagCountry = h._country_name_change ? hCountry : directCountry;
-                const hFlag = flagCountry?.flag ? `<img src="${flagCountry.flag}" style="height:11px;vertical-align:middle;margin-right:3px;">` : '';
+                const historyCountry = allCountries.find(c => String(c._id || c.id) === String(h.country_id || ''));
+                const hCountryName = historyCountry?.name || h.country_name || '';
                 const hName = h.name || castleName;
                 const hNote = h.notes || h.note || '';
                 const hComment = h.comment || '';
@@ -3576,7 +3483,7 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
                     : (Array.isArray(h.linkedRecords) ? h.linkedRecords : []);
                 const hStartYear = Number(h.start_year);
                 const hEndYear = h.end_year === null || h.end_year === undefined || h.end_year === '' ? Infinity : Number(h.end_year);
-                const relatedGraphRecords = h._country_name_change ? [] : graphLinkedRecords.filter(record => !Number.isFinite(record.year)
+                const relatedGraphRecords = graphLinkedRecords.filter(record => !Number.isFinite(record.year)
                     || ((!Number.isFinite(hStartYear) || record.year >= hStartYear) && (!Number.isFinite(hEndYear) || record.year <= hEndYear)));
                 const linkedRecordMap = new Map();
                 [...storedLinkedRecords, ...relatedGraphRecords].forEach(record => {
@@ -3597,11 +3504,6 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
                 } else if (h.place_type && h.place_type !== 'normal') {
                     plLabel = ` <span style="font-size:10px;color:#8099ae;">[${PLACE_LABELS[h.place_type]||h.place_type}]</span>`;
                 }
-                if (h._country_name_change) {
-                    const isUsurpation = h._country_transition_type === 'usurpation';
-                    plLabel = ` <span style="display:inline-block;font-size:9px;font-weight:700;color:${isUsurpation ? '#f08a80' : '#e7c46e'};background:${isUsurpation ? 'rgba(187,64,54,.16)' : 'rgba(185,129,35,.16)'};border:1px solid ${isUsurpation ? 'rgba(218,91,80,.42)' : 'rgba(205,164,78,.38)'};padding:1px 6px;border-radius:8px;vertical-align:middle;">🏷️ 국호 변경 · ${isUsurpation ? '찬탈' : '정통 계승'}</span>`;
-                }
-
                 // 전장 시점엔 타임라인 dot도 빨간색으로 구분
                 const dotExtra = hIsBattle ? ' battle-dot' : '';
 
@@ -3618,11 +3520,11 @@ const generalPhotoInput = document.getElementById('generalPhoto'); // 1단계에
                         if (typeof updateMap === 'function') updateMap(${_jumpYear}, ${_jumpMonth});
                     })()"`
                     : `style="cursor:default;"`;
-                return `<li class="odp-tl-item${isActive ? ' active-record' : ''}${hIsBattle ? ' battle-record' : ''}${h._country_name_change ? ' country-name-record' : ''}" ${_clickAttr}>
+                return `<li class="odp-tl-item${isActive ? ' active-record' : ''}${hIsBattle ? ' battle-record' : ''}" ${_clickAttr}>
                     <div class="odp-tl-dot${isActive ? ' current' : ''}${dotExtra}"></div>
                     <div class="odp-tl-period">${period}</div>
                     <div class="odp-tl-name">${hName}${plLabel}</div>
-                    ${hCountryName ? `<div class="odp-tl-country">${hFlag}${hCountryName}</div>` : ''}
+                    ${hCountryName ? `<div class="odp-tl-country">${_escapeHistoryInline(hCountryName)}</div>` : ''}
                     ${hNote ? `<div class="odp-tl-comment">📝 ${hNote}</div>` : ''}
                     ${hComment ? `<div class="odp-tl-comment">💬 ${hComment}</div>` : ''}
                     ${hLinkedRecords.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px;">${hLinkedRecords.map(record => {
