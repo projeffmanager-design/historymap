@@ -67,7 +67,8 @@ function renderProfile() {
     if (!profile) return;
     const { promotion, points, rank, appointment, designatedPosition } = profile;
     const formattedPoints = points.toLocaleString('ko-KR');
-    element('rank').textContent = rank;
+    element('rank').dataset.position = rank;
+    element('rank').replaceChildren(window.HistorianRanks.render(rank));
     element('points').textContent = state.practice
         ? `연습 ${formattedPoints}P (실제 공적 미반영)` : `${formattedPoints}P`;
     element('progress').hidden = !promotion;
@@ -243,6 +244,12 @@ function renderMission() {
     element('reward').textContent = mission ? `${state.practice ? '연습 ' : ''}+${mission.reward}P` : '';
     element('source').textContent = mission ? [mission.source, mission.year != null ? `${mission.year}년` : '',
         mission.year != null && mission.month ? `${mission.month}월` : ''].filter(Boolean).join(' · ') : '';
+    const article = element('article');
+    const hasArticle = Boolean(mission?.recordId && ['source', 'history'].includes(mission.type));
+    article.hidden = !hasArticle;
+    if (hasArticle) {
+        article.href = '/?' + new URLSearchParams({ articleId:mission.recordId, articleType:mission.type });
+    } else article.removeAttribute('href');
     element('original').hidden = !mission?.original;
     element('original').textContent = mission?.original || '';
     element('brief').textContent = mission ? dept.brief : '다른 부서를 골라 보세요.';
@@ -342,6 +349,13 @@ function selectDepartment(dept) {
 }
 
 if (embedded) {
+    element('article').addEventListener('click', event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const mission = state.mission;
+        if (!mission?.recordId) return;
+        event.preventDefault();
+        window.parent.postMessage({ type:'historian-office:open-article', id:mission.recordId, articleType:mission.type }, location.origin);
+    });
     element('person-opinions').addEventListener('click', event => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
@@ -486,7 +500,7 @@ form.addEventListener('submit', event => {
             status('연결할 성·도시를 검색해서 선택해 주세요.', true);
             return;
         }
-        const before = element('rank').textContent;
+        const before = element('rank').dataset.position;
         const mission = state.mission;
         let submission = { status: 'pending' };
         let awarded = 0;
@@ -519,7 +533,7 @@ form.addEventListener('submit', event => {
         updateControls();
         status(`${state.practice ? '연습 제출을 완료했습니다. 실제 공적 미반영' : `임시 등록 · ${labels[submission.status] || submission.status}`}${awarded ? ` · +${awarded}P` : ''}`);
         addReceipt(submission);
-        const after = element('rank').textContent;
+        const after = element('rank').dataset.position;
         if (awarded && window.HistorianRanks.level(after) > window.HistorianRanks.level(before)) {
             const promotion = element('promotion');
             element('promotion-rank').textContent = `${after}${state.practice ? ' · 연습' : ''}`;

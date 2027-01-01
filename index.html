@@ -127,8 +127,41 @@
     <!-- 기본 Globe 지도 엔진을 첫 화면부터 병렬로 받아 초기 로딩 대기를 줄인다. -->
     <link rel="preconnect" href="https://unpkg.com" crossorigin>
     <link rel="preconnect" href="https://s3.amazonaws.com" crossorigin>
-    <link rel="preload" as="style"  href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css">
-    <link rel="preload" as="script" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js">
+    <script>
+        (() => {
+            const key = 'koreamanri:map-performance';
+            const url = new URL(location.href);
+            const mobile = window.innerWidth <= 967
+                || /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent)
+                || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            let mode = mobile ? 'lite' : 'standard';
+            try {
+                const savedMode = localStorage.getItem(key);
+                if (savedMode === 'lite' || savedMode === 'standard') mode = savedMode;
+            } catch (_) {}
+            const requested = url.searchParams.get('mapMode') === 'lite';
+            if (requested) {
+                mode = 'lite';
+                try { localStorage.setItem(key, mode); } catch (_) {}
+                url.searchParams.delete('mapMode');
+                try { history.replaceState(history.state, '', url); } catch (_) {}
+            }
+            window._mapPerformanceMode = mode;
+            document.documentElement.dataset.mapPerformance = mode;
+            if (mode === 'lite') {
+                window._prefer2dEditing = true;
+                return;
+            }
+            for (const [kind, extension] of [['style', 'css'], ['script', 'js']]) {
+                const link = document.createElement('link');
+                link.rel = 'preload';
+                link.as = kind;
+                link.crossOrigin = 'anonymous';
+                link.href = 'https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.' + extension;
+                document.head.appendChild(link);
+            }
+        })();
+    </script>
     
 <link rel="stylesheet" href="/public/assets/generated/map-styles.d7e729e5cd1f.css">
     <link rel="stylesheet" href="/public/assets/quick-layers.css?v=3">
@@ -528,11 +561,11 @@
             z-index: 2147483000 !important;
         }
     </style>
-<link rel="stylesheet" href="/public/assets/historian-ranks.css?v=2">
+<link rel="stylesheet" href="/public/assets/historian-ranks.css?v=3">
 <link rel="stylesheet" href="/public/assets/historian-office.css?v=25">
 <script defer src="/public/assets/seoyeon-dialogues.js?v=8"></script>
-<script defer src="/public/assets/seoyeon-guide.js?v=28"></script>
-<script src="/public/assets/historian-ranks.js?v=4"></script>
+<script defer src="/public/assets/seoyeon-guide.js?v=29"></script>
+<script src="/public/assets/historian-ranks.js?v=5"></script>
 </head>
 <body class="app-initial-loading">
   <!-- 🏯 Palace Editor Panel — 3D 편집모드, 햄버거 메뉴에서 토글 -->
@@ -903,7 +936,16 @@
           <p style="margin:0;color:#aeb9c4;font-size:11px;line-height:1.65;">고려만리지도는 연도와 월을 이동하며 한국과 동아시아의 국가·영토·도시·인물·사건을 한 지도에서 비교하는 역사 탐색 서비스입니다.</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;font-size:11px;"><a href="/about" style="color:#d4af37;">프로젝트 소개</a><a href="/guide" style="color:#8fc7e8;">이용안내</a><a href="/newsletter" style="color:#8fc7e8;">사관청 소식</a></div>
       </section>
-      <button type="button" id="year-detail-menu-btn" aria-controls="year-detail-panel">연도 상세 기록</button>
+      <h3 id="menu-performance-heading">지도 성능</h3>
+      <div class="menu-section">
+          <div class="hm-field">
+              <select id="menu-map-performance" aria-labelledby="menu-performance-heading" aria-describedby="map-performance-description">
+                  <option value="standard">표준 모드 · 3D 지도</option>
+                  <option value="lite">저사양 모드 · 2D 지도</option>
+              </select>
+          </div>
+          <p class="hm-performance-description" id="map-performance-description">저사양 모드는 2D 지도와 기본 레이어로 시작합니다. 설정은 이 기기에 저장됩니다.</p>
+      </div>
       <h3 id="menu-font-size-heading">화면 글자 크기</h3>
       <div class="menu-section hm-font-size-section">
           <div class="hm-font-size-row">
@@ -1373,6 +1415,7 @@
         
         <!-- 🚩 [추가] 지도 타일 선택 컴팩트 토글 — 지도 우측 상단 고정 -->
         <div id="map-tile-toggle-group">
+            <button type="button" class="map-tile-btn" id="map-performance-toggle">저사양 모드로 전환</button>
             <button class="map-tile-btn active" data-tile="위성모드">위성</button>
             <button class="map-tile-btn" data-tile="지형모드" title="위성 영상이 입혀진 3D 입체지형">입체지형</button>
             <button class="map-tile-btn" data-tile="벡터실험" title="지명이 표시되는 벡터 Globe 지도">지명</button>
@@ -3785,11 +3828,11 @@
 <link rel="stylesheet" href="/public/goryeo-royal-lineage.css?v=20261219-5">
 <script src="/public/goryeo-royal-lineage.js?v=royal-navigation-visible-2"></script>
 <link rel="stylesheet" href="/public/royal-lineage-navigation.css?v=2">
-<link rel="stylesheet" href="/public/assets/map-controls.css?v=3">
+<link rel="stylesheet" href="/public/assets/map-controls.css?v=10">
 <script src="/public/royal-lineage-navigation.js?v=2"></script>
 <script src="/public/map-memory.js?v=20261122-speed-1"></script>
 <script src="/public/map-label-placement.js?v=1"></script>
-<script src="/public/assets/generated/map-scripts.2b9385b0203b.js?v=mission-place-link-1-rank-policy-2-timeline-map-preview-3-officer-work-1-mission-location-1-map-label-placement-1-seoyeon-live-panels-1-seoyeon-promotion-1-historian-pending-pin-1-place-search-pin-1-map-menu-promotion-1-historian-ranks-1-appointment-ceremony-1-promotion-ceremony-1-workspace-21-goguryeo-king-list-1-map-controls-2-royal-navigation-visible-1-country-phase-gaps-2-three-royal-lineages-2-royal-phase-navigation-1-lineage-era-20261226-1-country-suzerain-20261223-1-country-actions-20261219-1-country-close-topbar-20261219-1-goryeo-share-20261219-1-goryeo-admin-edit-20261219-1-goryeo-lineage-20261218-1-territory-save-display-20261201-1-marker-text-clarity-20261201-1-diagnostics-only-20261201-1-edit-history-20261130-1-edit-recovery-20261130-1-marker-popup-save-feedback-20261129-2-marker-description-images-20261129-1-king-country-identity-20261128-1-drawing-tool-20261125-2-night-map-local-20261029-1-river-selection-20261113-1-contribution-coordinates-20261114-1-unified-object-search-20261114-1-admin-contributor-member-picker-20261114-1-history-source-filter-1-place-types-20261114-2-history-place-visible-time-20261119-1-memory-20261121-4-river-edit-20261121-2-idle-memory-20261122-2-speed-8"></script>
+<script src="/public/assets/generated/map-scripts.2b9385b0203b.js?v=globe-territory-color-1-lite-territory-opacity-2-timeline-year-number-1-map-mode-toggle-1-map-settled-1-lite-map-territory-5-mission-article-1-mission-place-link-1-rank-policy-2-timeline-map-preview-3-officer-work-1-mission-location-1-map-label-placement-1-seoyeon-live-panels-1-seoyeon-promotion-1-historian-pending-pin-1-place-search-pin-1-map-menu-promotion-1-historian-ranks-1-appointment-ceremony-1-promotion-ceremony-1-workspace-21-goguryeo-king-list-1-map-controls-2-royal-navigation-visible-1-country-phase-gaps-2-three-royal-lineages-2-royal-phase-navigation-1-lineage-era-20261226-1-country-suzerain-20261223-1-country-actions-20261219-1-country-close-topbar-20261219-1-goryeo-share-20261219-1-goryeo-admin-edit-20261219-1-goryeo-lineage-20261218-1-territory-save-display-20261201-1-marker-text-clarity-20261201-1-diagnostics-only-20261201-1-edit-history-20261130-1-edit-recovery-20261130-1-marker-popup-save-feedback-20261129-2-marker-description-images-20261129-1-king-country-identity-20261128-1-drawing-tool-20261125-2-night-map-local-20261029-1-river-selection-20261113-1-contribution-coordinates-20261114-1-unified-object-search-20261114-1-admin-contributor-member-picker-20261114-1-history-source-filter-1-place-types-20261114-2-history-place-visible-time-20261119-1-memory-20261121-4-river-edit-20261121-2-idle-memory-20261122-2-speed-8"></script>
 
 
   <dialog id="firstLoginWelcome" class="promotion-dialog appointment-dialog" aria-labelledby="firstLoginWelcomeTitle" aria-describedby="firstLoginWelcomeRank">
@@ -6073,17 +6116,17 @@ window.toggleResourceBar = function(btn, forceState) {
   <link rel="stylesheet" href="/public/assets/power-integrated.css?v=1">
   <link rel="stylesheet" href="/public/assets/power-reference-ui.css?v=3">
   <link rel="stylesheet" href="/public/assets/map-vignette.css?v=4">
-  <link rel="stylesheet" href="/public/assets/map-workspace.css?v=33">
+  <link rel="stylesheet" href="/public/assets/map-workspace.css?v=34">
   <script src="/public/assets/source-record-duplicates.js?v=1" defer></script>
   <script src="/public/assets/history-phenomena.js?v=1" defer></script>
-  <script src="/public/assets/map-year-detail.js?v=15" defer></script>
+  <script src="/public/assets/map-year-detail.js?v=16" defer></script>
   <script src="/public/assets/marker-history-transfer.js?v=1" defer></script>
   <script src="/public/assets/power-model.js?v=14"></script>
   <script src="/public/assets/modern-military.js?v=1"></script>
   <script src="/public/assets/power-reference-data.js?v=5"></script>
   <script src="/public/assets/national-power.js?v=41-mobile-default"></script>
-  <script src="/public/assets/layer-default-extras.js?v=2-mobile-default"></script>
-  <script src="/public/assets/eclipse-layer.js?v=14-year-detail"></script>
+  <script src="/public/assets/layer-default-extras.js?v=3-lite-mode"></script>
+  <script src="/public/assets/eclipse-layer.js?v=15-lite-mode"></script>
 <script src="/public/assets/quick-layers.js?v=4"></script>
 <script src="/public/assets/login-mail-notice.js?v=1"></script>
   <script src="/public/assets/contribution-3d-layer.js?v=3-style-retry"></script>

@@ -5,15 +5,17 @@ const test = require('node:test');
 const express = require('express');
 const { ObjectId } = require('mongodb');
 const { createHistorianMissionsRouter } = require('../lib/historianMissions');
+const { loadExistingCity, publishHistorianPlaceLink, removeHistorianPlaceLink } = require('../lib/historianPlaceLink');
 
 const row = (title, content) => ({
     _id: new ObjectId(), title, event_name: title, content, year: 1000, month: 1,
     records: { chinese: { content } }
 });
 
-function fixture({ source = [], history = [], state = {}, submitted = [], blocked = [] }) {
+function fixture({ source = [], history = [], state = {}, submitted = [], blocked = [], city = null }) {
     const user = { _id: new ObjectId(), username: '연구 사관' };
     const samples = [];
+    const submissions = [];
     const setAt = (path, value, unset = false) => {
         const parts = path.split('.');
         const last = parts.pop();
@@ -50,9 +52,12 @@ function fixture({ source = [], history = [], state = {}, submitted = [], blocke
         getMongoClient: () => ({
             startSession: () => ({ withTransaction: work => work(), endSession: async () => {} })
         }),
-        ranks: { tiers: [], scoreWeights: { submitCount: 3 } },
+        ranks: { tiers: [{ minScore:0, grade:'수습', fullName:'권무사관' }], ministerTiers:[{ minScore:2600 }], scoreWeights: { submitCount: 3 } },
+        loadRankings: async () => [], invalidate() {},
         collections: {
-            users: { findOne: async () => user },
+            users: { findOne: async () => user, updateOne:async () => {} },
+            activityLogs: { insertOne:async () => {} },
+            castle: { findOne:async query => query._id.equals(city?._id) ? city : null },
             historianMissionStates: {
                 findOne: async () => state,
                 async updateOne(_match, update) {
@@ -62,6 +67,7 @@ function fixture({ source = [], history = [], state = {}, submitted = [], blocke
             },
             contributions: {
                 distinct: async () => submitted,
+                insertOne: async proposal => { submissions.push(proposal); },
                 findOne: async query => blocked.includes(query.targetId) ? { _id: new ObjectId() } : null
             },
             historicalRelations: { findOne: async () => null },
@@ -69,7 +75,7 @@ function fixture({ source = [], history = [], state = {}, submitted = [], blocke
             history: records(history)
         }
     }));
-    return { app, state, samples };
+    return { app, state, samples, submissions };
 }
 
 async function withApi(app, run) {
@@ -79,8 +85,9 @@ async function withApi(app, run) {
             server.once('listening', resolve);
             server.once('error', reject);
         });
-        await run(async (path, method = 'GET') => {
-            const response = await fetch('http://127.0.0.1:' + server.address().port + path, { method });
+        await run(async (path, method = 'GET', payload) => {
+            const options = payload ? { method, headers:{ 'content-type':'application/json' }, body:JSON.stringify(payload) } : { method };
+            const response = await fetch('http://127.0.0.1:' + server.address().port + path, options);
             return { status: response.status, body: await response.json() };
         });
     } finally {
@@ -147,3 +154,68 @@ test('an exhausted random sample falls back to remaining eligible records', asyn
     });
 });
 
+
+test('지리과 기존 성·도시 연결은 좌표 입력 없이 검수 대기로 접수된다', async () => {
+    const article = row('현을 찾은 기록', '연결 후보를 조사할 원문');
+    const city = { _id:new ObjectId(), name:'개경', lat:38, lng:126 };
+    const { app, submissions } = fixture({ source:[article], city });
+    await withApi(app, async request => {
+        const { mission } = (await request('/missions?dept=places')).body;
+        await request('/missions/' + mission.id + '/accept', 'POST');
+        const invalid = await request('/missions/' + mission.id + '/submit', 'POST', {
+            placeAction:'link', existingPlaceId:String(new ObjectId()), content:'연결 근거'
+        });
+        assert.equal(invalid.status,409);
+        const result = await request('/missions/' + mission.id + '/submit', 'POST', {
+            placeAction:'link', existingPlaceId:String(city._id), existingPlaceLabel:'클라이언트 임의 값', content:'옛 지명과 원문을 대조했습니다.'
+        });
+        assert.equal(result.status,201);
+        assert.equal(result.body.awarded,3);
+        assert.equal(submissions.length,1);
+        assert.equal(submissions[0].status,'pending');
+        assert.equal(submissions[0].category,'history_place_link');
+        assert.deepEqual(submissions[0].existingPlace,{ id:String(city._id), label:'개경' });
+        assert.equal(submissions[0].targetId,String(article._id));
+        assert.equal(submissions[0].lat,undefined);
+    });
+});
+
+test('기사 연결은 기존 기사와 마커를 검증하고 동일 링크를 두 번 등록하지 않는다', async () => {
+    const article = { _id:new ObjectId(), event_name:'성 기록', year:1100, month:6 };
+    const marker = { _id:new ObjectId(), name:'개경', location:{ coordinates:[126,38] } };
+    const links = [];
+    const session = {};
+    const collections = {
+        history:{ findOne:async () => article },
+        castle:{ findOne:async (query, options) => {
+            assert.deepEqual(query.is_label,{ $ne:true });
+            assert.deepEqual(query.is_battle,{ $ne:true });
+            assert.equal(options.session,session);
+            return marker;
+        } },
+        historicalRelations:{
+            findOne:async () => links[0],
+            insertOne:async (relation, options) => {
+                assert.equal(options.session,session);
+                links.push(relation);
+            },
+            deleteOne:async (query, options) => {
+                assert.equal(options.session,session);
+                assert.deepEqual(query,{ source:'historian_place_link', 'context.contribution_id':'proposal-1' });
+                links.pop();
+            }
+        }
+    };
+    const contribution = {
+        _id:'proposal-1', targetType:'history', targetId:String(article._id), existingPlace:{ id:String(marker._id) }
+    };
+    await assert.rejects(() => loadExistingCity(collections,'invalid',session), { status:400 });
+    await publishHistorianPlaceLink(collections,contribution,session);
+    assert.equal(links[0].subject.type,'history_record');
+    assert.equal(links[0].object.id,String(marker._id));
+    assert.deepEqual(links[0].period,{ year:1100, month:6 });
+    await assert.rejects(() => publishHistorianPlaceLink(collections,contribution,session), { status:409 });
+    assert.equal(links.length,1);
+    await removeHistorianPlaceLink(collections,contribution,session);
+    assert.equal(links.length,0);
+});

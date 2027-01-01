@@ -1,8 +1,7 @@
 (() => {
     const panel = document.getElementById('year-detail-panel');
     const toggle = document.getElementById('year-detail-toggle');
-    const menuButton = document.getElementById('year-detail-menu-btn');
-    if (!panel || !toggle || !menuButton) return;
+    if (!panel || !toggle) return;
     const title = panel.querySelector('h2');
     const yearLabel = panel.querySelector('.year-detail-date');
     const astronomy = panel.querySelector('#year-detail-astronomy');
@@ -66,8 +65,7 @@
     }
 
     function open(trigger) {
-        focusReturn = trigger === menuButton ? document.getElementById('hamburger-menu-btn') : trigger;
-        if (trigger === menuButton) document.getElementById('hamburger-menu-close-btn')?.click();
+        focusReturn = trigger;
         panel.hidden = false;
         toggle.setAttribute('aria-expanded', 'true');
         window.bringAppPanelToFront?.(panel, { keepTimeControls:false });
@@ -502,7 +500,6 @@
     }
 
     toggle.addEventListener('click', () => panel.hidden ? open(toggle) : close());
-    menuButton.addEventListener('click', () => open(menuButton));
     panel.querySelector('.year-detail-close').addEventListener('click', close);
     panel.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
     for (const button of steps) {

@@ -23,7 +23,7 @@ const { polygonPreviewHandler, polygonEditAreaChange } = require('./lib/territor
 const crypto = require('crypto');
 const { automaticRanks, ministerRanks, positionForScore, normalizePosition: normalizeHistorianPosition, titleOf: historianTitle } = require('./public/assets/historian-ranks');
 const { createHistorianMissionsRouter } = require('./lib/historianMissions');
-const { PLACE_LINK_CATEGORY, publishHistorianPlaceLink, removeHistorianPlaceLink } = require('./lib/historianPlaceLink');
+const { PLACE_LINK_CATEGORY, existingCityFlags, publishHistorianPlaceLink, removeHistorianPlaceLink } = require('./lib/historianPlaceLink');
 const { CATEGORY:TRANSLATION_CATEGORY, createTranslationService } = require('./lib/historyTranslation');
 let invalidateTranslationRankings = () => {};
 let loadWorkflowRankings = async () => [];
@@ -1197,14 +1197,18 @@ async function awardHistorianOpinion(user, text, isOwnRecord, opinionCollection,
     return true;
 }
 
-async function transitionContributionWithMerit(contribution, update, actorId) {
+async function transitionContributionWithMerit(contribution, update, actorId, { remove = false } = {}) {
     const session = getMongoClient().startSession();
     try {
         const changed = await session.withTransaction(async () => {
-            const result = await collections.contributions.updateOne(
-                { _id:contribution._id, status:contribution.status ?? null }, { $set:update }, { session }
-            );
-            if (!result.matchedCount) return false;
+            const filter = { _id:contribution._id, status:contribution.status ?? null };
+            if (remove) {
+                const result = await collections.contributions.deleteOne(filter, { session });
+                if (!result.deletedCount) return false;
+            } else {
+                const result = await collections.contributions.updateOne(filter, { $set:update }, { session });
+                if (!result.matchedCount) return false;
+            }
 
             const isApproval = update.status === 'approved';
             if (!isApproval && contribution.status !== 'approved') return true;
@@ -2936,7 +2940,7 @@ async function setupRoutesAndCollections() {
                     {
                         $and: [
                             { $or: [{ deleted: { $exists: false } }, { deleted: false }] },
-                            ...(req.query.kind === 'city' ? [{ is_natural_feature: { $ne: true } }] : []),
+                            ...(req.query.kind === 'city' ? [existingCityFlags] : []),
                             { $or: [
                                 { name: regex },
                                 { 'history.name': regex }
@@ -9025,8 +9029,11 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 const contribution = await collections.contributions.findOne({ _id: toObjectId(id) });
                 if (!contribution) return res.status(404).json({ message: "항목을 찾을 수 없습니다." });
 
+                if (contribution.category === PLACE_LINK_CATEGORY && actor.role !== 'admin' && actor.role !== 'superuser'
+                    && String(contribution.userId) === String(actor._id)) {
+                    return res.status(403).json({ message:'본인이 제출한 연결은 직접 승인할 수 없습니다.' });
+                }
                 if (contribution.category === TRANSLATION_CATEGORY) {
-                    if (!['approved', 'rejected'].includes(status)) return res.status(400).json({ message:'잘못된 심사 상태입니다.' });
                     return handleTranslationTransition(req, res, status === 'approved' ? 'approve' : 'reject');
                 }
 
@@ -9207,9 +9214,9 @@ app.delete('/api/kings/:id', verifyAdmin, async (req, res) => {
                 if (!contribution) return res.status(404).json({ message: '항목을 찾을 수 없습니다.' });
 
                 if (contribution.category === PLACE_LINK_CATEGORY && contribution.status === 'approved') {
-                    const changed = await transitionContributionWithMerit(contribution, { status:'rejected' }, null);
+                    const changed = await transitionContributionWithMerit(contribution, { status:'rejected' }, null, { remove:true });
                     if (!changed) return res.status(409).json({ message:'이미 다른 사관이 처리한 안건입니다.' });
-                    contribution.status = 'rejected';
+                    return res.json({ message:'사료와 기사에 등록한 마커 연결을 삭제했습니다.' });
                 }
 
                 const result = await collections.contributions.deleteOne({ _id });

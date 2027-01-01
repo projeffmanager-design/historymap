@@ -858,6 +858,25 @@
             cancel.focus({ preventScroll: true });
         }
 
+        function validArticle(id, type) {
+            return typeof id === 'string' && /^[a-f\d]{24}$/i.test(id) && ['source', 'history'].includes(type);
+        }
+
+        async function openMissionArticle(id, type) {
+            try {
+                const route = type === 'source' ? '/source-records/' : '/history/';
+                const [article] = await Promise.all([api(route + encodeURIComponent(id)), whenMapReady()]);
+                if (!window.openLinkedHistoryRecord) throw new Error('역사 기록을 아직 열 수 없습니다.');
+                closeMission(false);
+                guide.close();
+                await window.openLinkedHistoryRecord({ id, type, year:article.year, month:article.month,
+                    title:article.event_name || article.title });
+            } catch (error) {
+                guide.show({ title:'해당 기사를 열 수 없습니다', message:error.message,
+                    actions:[{ label:'다시 시도', run:() => openMissionArticle(id, type), primary:true }] });
+            }
+        }
+
         async function focusSubmission(id) {
             const request = ++pinRequest;
             pinCleanup?.();
@@ -885,6 +904,9 @@
                 refreshShortcuts();
             } else if (event.data?.type === 'historian-office:person-opinions' && !missionPanel.hidden) {
                 openWorkPanel(null, { opinions: true });
+            } else if (event.data?.type === 'historian-office:open-article'
+                && !missionPanel.hidden && validArticle(event.data.id, event.data.articleType)) {
+                void openMissionArticle(event.data.id, event.data.articleType);
             } else if (event.data?.type === 'historian-office:pick-location') {
                 pickMissionLocation(event.data.id);
             } else if (event.data?.type === 'historian-office:show-pin' && /^[a-f\d]{24}$/i.test(event.data.id)) {
@@ -1000,10 +1022,14 @@
         });
         document.querySelector('.sy-stage .sy-launch').before(shortcuts);
         refreshShortcuts();
-        const submissionId = new URLSearchParams(location.search).get('pendingMission');
+        const entryQuery = new URLSearchParams(location.search);
+        const submissionId = entryQuery.get('pendingMission');
+        const articleId = entryQuery.get('articleId');
+        const articleType = entryQuery.get('articleType');
+        const directArticle = validArticle(articleId, articleType);
         const startupScript = loadScript().then(script => {
             guide.setLauncherPortrait(script.portrait);
-            if (!submissionId && !member()) {
+            if (!submissionId && !directArticle && !member()) {
                 const guest = script.flows.find(flow => flow.trigger === 'guest');
                 guide.prepareVoice(guest?.steps.find(step => step.voice)?.voice);
             }
@@ -1025,7 +1051,9 @@
             startOfficer(true);
         });
 
-        if (submissionId) {
+        if (directArticle) {
+            void openMissionArticle(articleId, articleType);
+        } else if (submissionId) {
             void focusSubmission(submissionId);
         } else {
             void Promise.all([whenMapReady(), startupScript]).then(([, script]) => {

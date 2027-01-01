@@ -123,15 +123,12 @@ self.onmessage = event => {
                     }
                 }
             };
-            // 같은 레벨에서도 기존 수작업 경계와 신규 행정경계가 겹칠 수 있다.
-            // 먼저 동일 표시색(3D는 동일 국가)의 조각을 합치고, country → province → city
-            // 순서로 처리한다. 부모와 같은 색인 작은 영토는 생략하고,
-            // 다른 색의 경합만 최대 두 겹으로 남긴다.
+            // Merge areas with the same owner or display color before clipping overlaps.
             const mergeLevelByOwner = (list, level) => {
                 const groups = new Map();
                 list.forEach(feature => {
                     const cid = String(feature?.properties?.country_id || '__unowned__');
-                    const ownerKey = mode === 'hierarchy-pieces'
+                    const ownerKey = cid === '__unowned__' ? cid : mode === 'hierarchy-pieces'
                         ? String(feature?.properties?.color_key || feature?.properties?.fillColor || cid)
                         : cid;
                     if (!groups.has(ownerKey)) groups.set(ownerKey, []);
@@ -152,9 +149,15 @@ self.onmessage = event => {
                 ...mergeLevelByOwner(byLevel.province, 'province'),
                 ...mergeLevelByOwner(byLevel.city, 'city')
             ];
+            // Neutral areas fill uncovered land only, even when their polygons
+            // are smaller than an owned city in the same level.
+            const ordered = [
+                ...candidates.filter(feature => feature.properties.country_id !== '__unowned__'),
+                ...candidates.filter(feature => feature.properties.country_id === '__unowned__')
+            ];
             const output = [];
             const claimedParts = [];
-            for (const candidate of candidates) {
+            for (const candidate of ordered) {
                 // 엄격한 단일 채우기: 소유 국가와 관계없이 이미 칠한 모든 면적을 뺀다.
                 // country → province → city 순이므로 큰 영역이 먼저 자리를 차지하고,
                 // 작은 영역은 아직 비어 있는 부분만 보완한다.

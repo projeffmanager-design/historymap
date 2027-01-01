@@ -471,13 +471,22 @@
         get label() { return this.placeLabel; },
         set label(value) { this.placeLabel = value; }
     };
+    const isLiteMap = () => window._mapPerformanceMode === 'lite';
+    const liteViewportPadding = 0.3;
+    let liteViewportMoving = false;
+    let liteViewportPaintTimer;
+    let liteViewportNeedsPaint = false;
+    let liteRenderedZoom;
+    let liteTerritoryTileTimer;
+    let liteViewportTileRequest;
     const mobileFirstPaint = window.innerWidth <= 967 || window.innerHeight > window.innerWidth;
+    const lightweightStartup = mobileFirstPaint || isLiteMap();
     let mobileLayerTouched = false;
     // 모바일 첫 화면의 제품 기본값: 지도 기본 카테고리의 5개 레이어만 표시한다.
     // 앞으로 기능/레이어를 추가해도 특별한 모바일 표시 요청이 없다면 여기서 OFF를 유지할 것.
     // 사용자가 이후 메뉴에서 직접 켜는 동작은 허용하며, PC 설정은 변경하지 않는다.
     function applyMobileFirstPaintLayers(settings) {
-        if (!mobileFirstPaint) return settings;
+        if (!mobileFirstPaint && !isLiteMap()) return settings;
         if (mobileLayerTouched) {
             const current = { ...(settings || {}), ...layerVisibility };
             delete current.label;
@@ -496,7 +505,7 @@
     Object.assign(layerVisibility, applyMobileFirstPaintLayers(layerVisibility));
     const mobileOptionalLoads = new Map();
     function loadMobileOptionalLayer(layerName) {
-        if (!mobileFirstPaint || !layerVisibility[layerName]) return;
+        if ((!lightweightStartup && !isLiteMap()) || !layerVisibility[layerName]) return;
         const loads = [];
         if (layerName === 'event' || layerName === 'eventSidebar' || layerName === 'timeline') loads.push('events');
         if (layerName === 'natural' || layerName === 'rivers' || layerName === 'relic') loads.push('drawings');
@@ -803,6 +812,11 @@
 
     // 역사 모드 전용 지도 문법. 데이터에 명시된 가설/논쟁 경계만 점선으로 표시한다.
     function getHistoryTerritoryStyle(baseStyle, level, confidence, countryId) {
+        if (isLiteMap()) return {
+            fillColor:baseStyle.fillColor || baseStyle.color || '#888888',
+            fillOpacity:Math.min(baseStyle.fillOpacity ?? 0.35, 0.5),
+            stroke:false
+        };
         if (!window._historyMapMode) return Object.assign({}, baseStyle);
         const zoom = map ? map.getZoom() : 5;
         const selected = selectedCountryId !== 'all' && String(selectedCountryId) === String(countryId);
@@ -851,7 +865,7 @@
 
     function ensureHistoryCountryOutlineWorker() {
         if (_historyCountryOutlineWorker || typeof Worker === 'undefined') return _historyCountryOutlineWorker;
-        const workerUrl = '/public/history-outline-worker.js?v=speed-20261122-1';
+        const workerUrl = '/public/history-outline-worker.js?v=territory-color-1';
         _historyCountryOutlineWorker = new Worker(workerUrl);
         _historyOutlineQueue = new MapMemory.LatestJobQueue({
             maxQueued:6, maxActiveMs:15000, maxJobBytes:16*1024*1024,
@@ -1028,6 +1042,29 @@
             const bestRank = Math.min(...group.map(feature => rank[feature?.properties?.level] ?? 2));
             return group.filter(feature => (rank[feature?.properties?.level] ?? 2) === bestRank);
         });
+    }
+
+    function collectLiteTerritoryLayers(featureMap) {
+        // Draw neutral areas first, then broad territories and successively finer areas.
+        // A province or city can extend beyond a country's broad polygon.
+        const levels = [[], [], [], []];
+        const levelIndex = { country:1, province:2, city:3 };
+        const styles = new WeakMap();
+        for (const [owner, bucket] of featureMap) {
+            const neutral = owner === '__unowned__';
+            // Opaque owned fills replace the broad polygon underneath. The pane
+            // applies 45% opacity once, with neutral fills at 18% over the map.
+            const style = {
+                fillColor: bucket.style.fillColor || bucket.style.color || '#888888',
+                fillOpacity: neutral ? 0.4 : 1,
+                stroke: false
+            };
+            for (const feature of bucket.features) {
+                levels[neutral ? 0 : (levelIndex[feature.properties?.level] ?? 3)].push(feature);
+                styles.set(feature, style);
+            }
+        }
+        return { features:levels.flat(), styles };
     }
 
     function addHistoryCountryOutlineAsync(bucket, targetGroup, renderer) {
@@ -1254,7 +1291,11 @@
         zoomControl: false, // 🚩 [추가] 기본 줌 컨트롤 비활성화 (수동으로 위치 지정)
         preferCanvas: true, // 🚀 [최적화] Canvas 렌더링 사용 — SVG보다 수백 개 마커에서 훨씬 빠름
         // 휠 입력을 짧게 모아 0.1 단계로 반영해 MapLibre에 가까운 연속 줌 감각을 만든다.
-        inertia: true,               // 드래그 후 관성 이동 유지
+        inertia: !isLiteMap(),       // 저사양 모드는 관성 이동에 따른 추가 타일 로드를 줄인다.
+        // Keep the existing raster and marker panes visible until the new zoom is ready.
+        zoomAnimation: true,
+        fadeAnimation: true,
+        markerZoomAnimation: true,
         inertiaDeceleration: 1800,   // 기본 3000 → 낮을수록 천천히 멈춤 (묵직함)
         inertiaMaxSpeed: 1000,       // 기본 1500 → 최대 속도 제한
         zoomSnap: 0.25,
@@ -1287,7 +1328,9 @@
         }
     });
     map.addControl(new OldMapsNavigationControl());
-    map.on('zoomstart', () => document.body.classList.add('map-wheel-zooming'));
+    map.on('zoomstart', () => {
+        if (!isLiteMap()) document.body.classList.add('map-wheel-zooming');
+    });
     map.on('zoomend', () => requestAnimationFrame(() => {
         document.body.classList.remove('map-wheel-zooming');
     }));
@@ -1603,7 +1646,7 @@
         // 2D 편집 화면에 진입할 때만 추가되어 초기 Globe 로딩과 경쟁하지 않는다.
         '일반모드': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
             maxZoom: 19,
-            keepBuffer: 4,
+            keepBuffer: isLiteMap() ? 1 : 4,
             updateWhenIdle: true,
             unloadInvisibleTiles: true,
             attribution: '&copy; OpenStreetMap contributors'
@@ -1633,7 +1676,23 @@
     // 첫 화면은 MapLibre 지형 Globe다. Leaflet 객체는 영토 계산용으로 유지하되,
     // 2D 버튼을 누르기 전에는 OSM 타일을 요청하지 않아 초기 네트워크 경쟁을 막는다.
     let currentTileLayer = baseMaps['일반모드'];
-    // 초기 2D base layer addTo(map)는 의도적으로 생략한다.
+    let liteAttribution;
+    if (isLiteMap()) showLiteTiles();
+
+    function showLiteTiles() {
+        if (!liteAttribution) liteAttribution = L.control.attribution({ prefix:false });
+        if (!liteAttribution._map) liteAttribution.addTo(map);
+        if (currentTileLayer !== baseMaps['일반모드'] && map.hasLayer(currentTileLayer)) map.removeLayer(currentTileLayer);
+        currentTileLayer = baseMaps['일반모드'];
+        currentTileLayer.options.keepBuffer = 1;
+        if (!map.hasLayer(currentTileLayer)) currentTileLayer.addTo(map);
+    }
+
+    function removeLiteTiles() {
+        if (liteAttribution?._map) liteAttribution.remove();
+        if (map.hasLayer(baseMaps['일반모드'])) map.removeLayer(baseMaps['일반모드']);
+        baseMaps['일반모드'].options.keepBuffer = 4;
+    }
     document.body.classList.remove('tile-vintage');
     (function() { const _m = document.getElementById('map'); if (_m) _m.style.filter = 'none'; })();
 
@@ -1659,7 +1718,7 @@
         const text = `${latitude} · ${longitude}`;
         if (centerCoordinates.textContent !== text) centerCoordinates.textContent = text;
     }
-    map.on('move', updateMapReadout);
+    map.on('moveend', () => { if (!window._is3dMode) updateMapReadout(); });
     updateMapReadout();
 
     // 🚩 [수정] 그리기 레이어를 위한 전용 Pane 생성
@@ -2038,6 +2097,7 @@
         // ── Leaflet zoom animation 동안 pane 전체가 scale 되어 깃발이 자연스럽게 커지고 작아짐 ──
         // zoomend 시 re-render 전까지 기존 스케일된 마커를 숨겨 깜박임 최소화
         map.on('zoomanim', function() {
+            if (isLiteMap()) return;
             const p = map.getPane('macroLabelPane');
             if (p) p.style.opacity = '0';
         });
@@ -2255,7 +2315,7 @@
         for (const cand of uniqueLabelCandidates) {
             if (!visible.has(cand.countryId)) continue;
 
-            const { country, displayName, labelLat, labelLng, capital, isNonTerritorial, politicalForm, markerSymbol } = cand;
+            const { country, countryId, displayName, labelLat, labelLng, capital, isNonTerritorial, politicalForm, markerSymbol } = cand;
             const countryColor = country.color || '#ffffff';
             const activePhase = country.active_country_phase || country;
             const periodStart = activePhase.start_year ?? activePhase.start ?? country.start_year ?? country.start;
@@ -2299,7 +2359,9 @@
     }
 
     // 🚩 [과제1] zoomend 이벤트에 LOD 모드 전환 연결
-    map.on('zoomend', applyLODMode);
+    map.on('zoomend', () => {
+        if (!isLiteMap()) applyLODMode(true);
+    });
 
     // 🖱️ 지도 위 마우스 이동 시 커서 옆에 위도/경도 표시 + 십자선
     (() => {
@@ -2373,6 +2435,7 @@
 
         const mapEl = document.getElementById('map');
         mapEl.addEventListener('mousemove', (e) => {
+            if (isLiteMap()) return;
             const latlng = map.mouseEventToLatLng(e);
             const lat = latlng.lat.toFixed(5);
             const lng = latlng.lng.toFixed(5);
@@ -2517,6 +2580,7 @@
     // 🚀 [v3.6] 이전 줌의 simplify tolerance 기록 — tolerance가 바뀔 때만 영토 재렌더링
     let _lastZoomTolerance = getSimplifyTolerance(map.getZoom());
     map.on('zoomend', () => {
+        if (isLiteMap()) return;
         const newTolerance = getSimplifyTolerance(map.getZoom());
         const toleranceChanged = newTolerance !== _lastZoomTolerance;
         _lastZoomTolerance = newTolerance;
@@ -5810,6 +5874,50 @@ function getTimelineTerritoryTolerance(zoom) {
     return Math.min(0.075, Math.max(0.001, 0.065 * 2 ** (5 - Math.floor(zoom))));
 }
 
+function getLiteTerritoryTolerance(zoom) {
+    // Keep simplification below roughly one screen pixel, and leave close-up boundaries intact.
+    if (zoom >= 8) return 0;
+    return 0.036 * 2 ** (5 - Math.floor(zoom));
+}
+
+function createTerritoryCanvas(lite) {
+    const renderer = L.canvas({ padding:lite ? 0.25 : 0.5, pane:'territoryPane', liteBackingStore:lite });
+    if (!lite) return renderer;
+
+    // Leaflet 1.x doubles the backing canvas via Browser.retina and has no per-renderer DPR option.
+    // Override only this synchronous territory-canvas update; tile and other renderers retain their DPR.
+    const update = renderer._update;
+    renderer._update = function() {
+        const retina = L.Browser.retina;
+        L.Browser.retina = false;
+        try { return update.call(this); }
+        finally { L.Browser.retina = retina; }
+    };
+    return renderer;
+}
+
+function clearLeafletTerritoryRender() {
+    territoryLayerGroup.clearLayers();
+    const paths = [];
+    const renderers = [];
+    map.eachLayer(layer => {
+        if (layer.options?.pane !== 'territoryPane') return;
+        if (layer instanceof L.Path) paths.push(layer);
+        if (layer instanceof L.Renderer) renderers.push(layer);
+    });
+    // The Leaflet viewport fallback also uses its own pane renderer.
+    // Remove any remaining paths before detaching their renderer.
+    for (const layer of paths) map.removeLayer(layer);
+    for (const renderer of renderers) map.removeLayer(renderer);
+    window._territoryRenderers = [];
+}
+
+function territoryIntersectsView(territory, viewBox) {
+    const bounds = getTerritoryBounds(territory);
+    return !bounds || !(bounds.maxLat < viewBox.minLat || bounds.minLat > viewBox.maxLat
+        || bounds.maxLng < viewBox.minLng || bounds.minLng > viewBox.maxLng);
+}
+
 function getSimplifiedGeometry(territory, tolerance) {
     // 서버는 항상 territory.type + territory.coordinates 로 내려줌
     const geoType   = territory.type;
@@ -5994,7 +6102,30 @@ function requestOverlayUpdate() {
 }
 
 window._mapSpeed = new MapRuntime.SpeedMetrics({enabled:['localhost','127.0.0.1'].includes(location.hostname),emit:sample=>console.debug('[MapSpeed] '+JSON.stringify(sample))});
+function scheduleLiteViewportPaint(force = false) {
+    liteViewportNeedsPaint ||= force;
+    clearTimeout(liteViewportPaintTimer);
+    if (liteViewportMoving) return;
+    liteViewportPaintTimer = setTimeout(() => {
+        if (!isLiteMap() || liteViewportMoving) return;
+        const redraw = liteViewportNeedsPaint || liteRenderedZoom !== map.getZoom()
+            || !window._lastMarkerRenderBounds?.contains(map.getBounds());
+        liteViewportNeedsPaint = false;
+        if (redraw) {
+            applyLODMode(true);
+            const { year, month } = getCurrentYearMonth();
+            updateMap(year, month, false, true);
+        } else {
+            requestAnimationFrame(_applyMarkerLabelDeclutter);
+        }
+    }, 150);
+}
+
 function updateMap(year, month, cacheOnly = false, force = false) {
+        if (isLiteMap() && liteViewportMoving) {
+            if (!cacheOnly) liteViewportNeedsPaint = true;
+            return;
+        }
         const _mapTiming=window._mapSpeed?.start('updateMap',{year,month});
         const _previousHistoryMemo=getActiveHistoryInfo._frameMemo;
         const _previousCountryMemo=getEffectiveCountryInfo._frameMemo;
@@ -6133,7 +6264,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                     }
                 }
             } else {
-                const view = map.getBounds();
+                const view = isLiteMap() ? map.getBounds().pad(liteViewportPadding) : map.getBounds();
                 viewBox = { minLat: view.getSouth(), maxLat: view.getNorth(), minLng: view.getWest(), maxLng: view.getEast() };
             }
             
@@ -6141,7 +6272,10 @@ function updateMap(year, month, cacheOnly = false, force = false) {
             const currentZoom = map.getZoom();
             const simplifyTol = timelinePreview
                 ? getTimelineTerritoryTolerance(window._is3dMode && _ml ? _ml.getZoom() : currentZoom)
-                : getSimplifyTolerance(currentZoom);
+                : isLiteMap() ? getLiteTerritoryTolerance(currentZoom) : getSimplifyTolerance(currentZoom);
+            const ownerCandidates = isLiteMap()
+                ? uniqueTerritories.filter(territory => territoryIntersectsView(territory, viewBox))
+                : uniqueTerritories;
             
             // 🎯 [핵심] 현재 연도에 활성화된 성 목록을 미리 계산 (territory 색상 결정용)
             // 마커가 지도에 표시되는 기준과 동일한 로직으로 활성 성 추출
@@ -6174,7 +6308,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
             const directTerritoryOwners = new Map();
             const resolvedTerritoryRecords = [];
             const territoryIdentity = territory => String(territory?._id?.$oid || territory?._id || territory?.id || `${territory?.name || ''}:${territory?.level || ''}`);
-            uniqueTerritories.forEach(territory => {
+            ownerCandidates.forEach(territory => {
                 if (territory?.hidden === true) return;
                 const tStart = territory.start != null ? Number(territory.start) : -Infinity;
                 const tEnd = territory.end != null ? Number(territory.end) : Infinity;
@@ -6210,7 +6344,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
             const countryFeatures = new Map();   // (미사용, 호환성 유지)
             const allTerritoryFeatures = new Map(); // 레벨 무관 전체 수집
 
-            uniqueTerritories.forEach(territory => {
+            ownerCandidates.forEach(territory => {
                 // 시간 범위 체크: start/end 필드가 있으면 현재 연도에 해당하는 것만 렌더
                 if (territory.start != null || territory.end != null) {
                     const tStart = territory.start != null ? Number(territory.start) : -Infinity;
@@ -6394,7 +6528,8 @@ function updateMap(year, month, cacheOnly = false, force = false) {
             // 🚀 [v3.6.67] Canvas renderer 복원 — SVG DOM 수백 개 → Canvas 1개로 성능 대폭 향상
             // 🔧 [elegant fix] pane: 'territoryPane' 지정 → Canvas element가 territoryPane에 추가됨
             //    → CSS mix-blend-mode: multiply 적용 가능
-            const sharedRenderer = L.canvas({ padding: 0.5, pane: 'territoryPane' });
+            const sharedRenderer = isLiteMap() && oldRenderers.find(renderer => renderer.options?.liteBackingStore)
+                || createTerritoryCanvas(isLiteMap());
             window._territoryRenderers.push(sharedRenderer);
 
             // 렌더링 헬퍼: featureMap의 항목들을 territoryLayerGroup에 추가
@@ -6601,7 +6736,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                     });
 
                     // 내부 경계 제거용 union은 Worker에서 계산하여 지도 조작을 막지 않는다.
-                    if (!timelinePreview) addHistoryCountryOutlineAsync(bucket, territoryLayerGroup, sharedRenderer);
+                    if (!timelinePreview && !isLiteMap()) addHistoryCountryOutlineAsync(bucket, territoryLayerGroup, sharedRenderer);
                 };
                 if (finalUnowned.style) renderBucket(finalUnowned);
                 for (const entry of finalByCountry.values()) renderBucket(entry);
@@ -6610,128 +6745,138 @@ function updateMap(year, month, cacheOnly = false, force = false) {
             // MapLibre Globe에서는 아래의 _3dTerritoryData만 생성하고,
             // 화면 뒤에 숨은 Leaflet GeoJSON 레이어는 만들지 않는다.
             if (!window._historyVectorMode && !window._is3dMode && window._prefer2dEditing === true) {
-                renderFeatureMap(allTerritoryFeatures);
+                if (isLiteMap()) {
+                    // Keep every owned polygon on the simplified 2D canvas without a hierarchy union.
+                    const { features, styles } = collectLiteTerritoryLayers(allTerritoryFeatures);
+                    if (features.length) {
+                        territoryLayerGroup.addLayer(L.geoJSON(
+                            { type:'FeatureCollection', features },
+                            { renderer:sharedRenderer, pane:'territoryPane', style:feature => styles.get(feature) }
+                        ));
+                    }
+                } else {
+                    renderFeatureMap(allTerritoryFeatures);
+                }
             }
 
-            // ── 3D 지도용 영토 데이터 노출 (level별 분리 저장) ──
-            // =========================================================================
-            // 🎯 3D 영토 폴리곤 데이터 구성 — 2D renderBucket 로직과 완전 동일
-            // LEVEL_ORDER 정렬 → centroid absorption → level별 opacity 적용
-            // =========================================================================
+            if (!isLiteMap()) {
+                // ── 3D 지도용 영토 데이터 노출 (level별 분리 저장) ──
+                // =========================================================================
+                // 🎯 3D 영토 폴리곤 데이터 구성 — 2D renderBucket 로직과 완전 동일
+                // LEVEL_ORDER 정렬 → centroid absorption → level별 opacity 적용
+                // =========================================================================
 
-            // ── 3D용 영토 데이터: 2D renderBucket 로직과 동일하게 구성 ──
-            // 2D와 동일: LEVEL_ORDER 정렬 → centroid absorption → level별 opacity 적용
-            const _3dTerr = { country: [], province: [], city: [] };
+                // ── 3D용 영토 데이터: 2D renderBucket 로직과 동일하게 구성 ──
+                // 2D와 동일: LEVEL_ORDER 정렬 → centroid absorption → level별 opacity 적용
+                const _3dTerr = { country: [], province: [], city: [] };
 
-            // 2D와 동일한 level 순서/opacity
-            const LEVEL_ORDER_3D  = { country: 0, province: 1, city: 2 };
-                const LEVEL_OPACITY_3D = { country: 1, province: 1, city: 1 };
+                // 2D와 동일한 level 순서/opacity
+                const LEVEL_ORDER_3D  = { country: 0, province: 1, city: 2 };
+                    const LEVEL_OPACITY_3D = { country: 1, province: 1, city: 1 };
 
-            // Step 0: 국가별 bucket → allItems 수집 (2D renderBucket 방식 그대로)
-            const _3d_allItems = [];
-            allTerritoryFeatures.forEach((bucket, cid) => {
-                if (!bucket || !bucket.features || !bucket.style) return;
-                const cidStr    = String(cid);
-                const isNeutral = cidStr === '__unowned__';
-                const originalFillColor = isNeutral ? '#bbbbbb' : (bucket.style.fillColor || bucket.style.color || '#888888');
-                const fillColor = window._historyVectorMode
-                    // getHistoryTerritoryStyle에서 이미 진해진 색을 3D에서는 소폭만 추가 보정
-                    ? desaturateHexColor(adjustColorBrightness(originalFillColor, -0.06), 0.10)
-                    : originalFillColor;
-                const lineColor   = isNeutral ? '#aaaaaa' : (bucket.style.color || fillColor);
-                const lineOpacity = isNeutral ? 0.30 : (bucket.style.opacity ?? 0.35);
-                const weight      = bucket.style.weight || 0.5;
-                for (const f of bucket.features) {
-                    const geom = f.geometry;
-                    const area=(window._territoryGeometryIndex ||= new MapRuntime.GeometryIndex()).prepare(geom).bboxArea;
-                    const lv = isNeutral ? 'city' : (f.properties?.level || 'city');
-                    _3d_allItems.push({ f, area, cidStr, isNeutral, fillColor, lineColor, lineOpacity, weight, level: lv });
-                }
-            });
-
-            // Step 1: 정렬 (country→province→city, 같은 레벨이면 면적 내림차순) — 2D와 동일
-            _3d_allItems.sort((a, b) => {
-                const la = LEVEL_ORDER_3D[a.level] ?? 2, lb = LEVEL_ORDER_3D[b.level] ?? 2;
-                if (la !== lb) return la - lb;
-                return b.area - a.area;
-            });
-
-            // Step 3: absorption 체크 후 _3dTerr에 수집
-            const _3dPopulationAnchors = [];
-            for (const item of _3d_allItems) {
-                const { f, cidStr, isNeutral, fillColor, lineColor, lineOpacity, weight, level } = item;
-                const geom = f.geometry;
-
-                if (isNeutral) {
-                    _3dTerr.city.push({
-                        type: 'Feature', geometry: geom,
-                        properties: {
-                            name: f.properties?.name || '',
-                            country_id: cidStr,
-                            level: 'city',
-                            fillColor: '#bbbbbb', fillOpacity: 0.18,
-                            lineColor: '#aaaaaa', lineOpacity: 0.30,
-                            weight: 0.5, is_exclusive: false
-                        }
-                    });
-                    continue;
-                }
-
-                if (!geom) continue;
-
-                // 모든 계층을 Worker에 넘긴 뒤 city → province → country 순서로
-                // 실제 차집합한다. 여기서 미리 부모를 제거하면 빈 공간을 복구할 수 없다.
-
-
-                // 2D와 동일한 level별 opacity
-                const bucketKey = level === 'country' ? 'country' : level === 'province' ? 'province' : 'city';
-                const fillOpacity = LEVEL_OPACITY_3D[level] ?? 1;
-                const stableTerritoryId = f.properties?._id?.$oid || f.properties?._id || f.properties?.id || '';
-                if (stableTerritoryId) _3dPopulationAnchors.push({
-                    territory_id: String(stableTerritoryId),
-                    country_id: cidStr,
-                    geometry: geom,
-                    level
-                });
-                _3dTerr[bucketKey].push({
-                    type: 'Feature', geometry: geom,
-                    properties: {
-                        name:        f.properties?.name || '',
-                        territory_id:f.properties?._id?.$oid || f.properties?._id || f.properties?.id || f.properties?.name || '',
-                        country_id:  cidStr,
-                        level:       level,
-                        fillColor:   fillColor,
-                        fillOpacity: fillOpacity,
-                        lineColor:   lineColor,
-                        lineOpacity: lineOpacity,
-                        weight:      weight,
-                        selected:    selectedCountryId !== 'all' && String(selectedCountryId) === cidStr ? 1 : 0,
-                        is_exclusive: f.properties?.isExclusive ?? true
+                // Step 0: 국가별 bucket → allItems 수집 (2D renderBucket 방식 그대로)
+                const _3d_allItems = [];
+                allTerritoryFeatures.forEach((bucket, cid) => {
+                    if (!bucket || !bucket.features || !bucket.style) return;
+                    const cidStr    = String(cid);
+                    const isNeutral = cidStr === '__unowned__';
+                    const fillColor = isNeutral ? '#bbbbbb' : (bucket.style.fillColor || bucket.style.color || '#888888');
+                    const lineColor   = isNeutral ? '#aaaaaa' : (bucket.style.color || fillColor);
+                    const lineOpacity = isNeutral ? 0.30 : (bucket.style.opacity ?? 0.35);
+                    const weight      = bucket.style.weight || 0.5;
+                    for (const f of bucket.features) {
+                        const geom = f.geometry;
+                        const area=(window._territoryGeometryIndex ||= new MapRuntime.GeometryIndex()).prepare(geom).bboxArea;
+                        const lv = isNeutral ? 'city' : (f.properties?.level || 'city');
+                        _3d_allItems.push({ f, area, cidStr, isNeutral, fillColor, lineColor, lineOpacity, weight, level: lv });
                     }
                 });
-            }
 
-            // Keep exact coloured, pre-union geometries for population labels.
-            // The hierarchy worker may split/merge features and discard their IDs.
-            window._3dPopulationAnchors = _3dPopulationAnchors;
-            // Wait for the hierarchy worker to confirm the pieces that actually
-            // survive on screen; pre-union polygons may later be clipped away.
-            window._3dPopulationVisibleMasks = [];
-            window._3dTerritoryData = _3dTerr;
-            if (window._refresh3dPopulation) setTimeout(window._refresh3dPopulation, 0);
-            _mapTiming?.phase('source-data');
-            if (timelinePreview) {
-                // Stale unions must not overwrite this preview; calculate the exact hierarchy on commit.
-                _globeTerritoryMergeSequence++;
-                historyVectorHierarchyPending = false;
-                if (!window._is3dMode && window._historyVectorMode) window._refreshHistoryVectorTerritories?.(true);
-            } else mergeGlobeTerritoriesByCountry(_3dTerr, year, month);
-            console.log(`[3D] 렌더 완료: country=${_3dTerr.country.length} province=${_3dTerr.province.length} city=${_3dTerr.city.length} 주변 동일국가 보정=${surroundedTerritoryFillCount}`);
+                // Step 1: 정렬 (country→province→city, 같은 레벨이면 면적 내림차순) — 2D와 동일
+                _3d_allItems.sort((a, b) => {
+                    const la = LEVEL_ORDER_3D[a.level] ?? 2, lb = LEVEL_ORDER_3D[b.level] ?? 2;
+                    if (la !== lb) return la - lb;
+                    return b.area - a.area;
+                });
+
+                // Step 3: absorption 체크 후 _3dTerr에 수집
+                const _3dPopulationAnchors = [];
+                for (const item of _3d_allItems) {
+                    const { f, cidStr, isNeutral, fillColor, lineColor, lineOpacity, weight, level } = item;
+                    const geom = f.geometry;
+
+                    if (isNeutral) {
+                        _3dTerr.city.push({
+                            type: 'Feature', geometry: geom,
+                            properties: {
+                                name: f.properties?.name || '',
+                                country_id: cidStr,
+                                level: 'city',
+                                fillColor: '#bbbbbb', fillOpacity: 0.18,
+                                lineColor: '#aaaaaa', lineOpacity: 0.30,
+                                weight: 0.5, is_exclusive: false
+                            }
+                        });
+                        continue;
+                    }
+
+                    if (!geom) continue;
+
+                    // 모든 계층을 Worker에 넘긴 뒤 city → province → country 순서로
+                    // 실제 차집합한다. 여기서 미리 부모를 제거하면 빈 공간을 복구할 수 없다.
+
+
+                    // 2D와 동일한 level별 opacity
+                    const bucketKey = level === 'country' ? 'country' : level === 'province' ? 'province' : 'city';
+                    const fillOpacity = LEVEL_OPACITY_3D[level] ?? 1;
+                    const stableTerritoryId = f.properties?._id?.$oid || f.properties?._id || f.properties?.id || '';
+                    if (stableTerritoryId) _3dPopulationAnchors.push({
+                        territory_id: String(stableTerritoryId),
+                        country_id: cidStr,
+                        geometry: geom,
+                        level
+                    });
+                    _3dTerr[bucketKey].push({
+                        type: 'Feature', geometry: geom,
+                        properties: {
+                            name:        f.properties?.name || '',
+                            territory_id:f.properties?._id?.$oid || f.properties?._id || f.properties?.id || f.properties?.name || '',
+                            country_id:  cidStr,
+                            level:       level,
+                            fillColor:   fillColor,
+                            fillOpacity: fillOpacity,
+                            lineColor:   lineColor,
+                            lineOpacity: lineOpacity,
+                            weight:      weight,
+                            selected:    selectedCountryId !== 'all' && String(selectedCountryId) === cidStr ? 1 : 0,
+                            is_exclusive: f.properties?.isExclusive ?? true
+                        }
+                    });
+                }
+
+                // Keep exact coloured, pre-union geometries for population labels.
+                // The hierarchy worker may split/merge features and discard their IDs.
+                window._3dPopulationAnchors = _3dPopulationAnchors;
+                // Wait for the hierarchy worker to confirm the pieces that actually
+                // survive on screen; pre-union polygons may later be clipped away.
+                window._3dPopulationVisibleMasks = [];
+                window._3dTerritoryData = _3dTerr;
+                if (window._refresh3dPopulation) setTimeout(window._refresh3dPopulation, 0);
+                _mapTiming?.phase('source-data');
+                if (timelinePreview) {
+                    // Stale unions must not overwrite this preview; calculate the exact hierarchy on commit.
+                    _globeTerritoryMergeSequence++;
+                    historyVectorHierarchyPending = false;
+                    if (!window._is3dMode && window._historyVectorMode) window._refreshHistoryVectorTerritories?.(true);
+                } else mergeGlobeTerritoriesByCountry(_3dTerr, year, month);
+                console.log(`[3D] 렌더 완료: country=${_3dTerr.country.length} province=${_3dTerr.province.length} city=${_3dTerr.city.length} 주변 동일국가 보정=${surroundedTerritoryFillCount}`);
+
+            }
 
             // 🔧 [elegant fix] Leaflet 1.7.1 L.canvas는 pane 옵션을 무시하고 항상 overlayPane에 추가함
             // → Canvas element를 territoryPane으로 직접 이동하여 mix-blend-mode: multiply 적용
             requestAnimationFrame(() => {
-                if (!sharedRenderer._container) return;
+                if (!sharedRenderer._container || !map.hasLayer(sharedRenderer)) return;
                 const territoryPaneEl = map.getPane('territoryPane');
                 if (territoryPaneEl && sharedRenderer._container.parentNode !== territoryPaneEl) {
                     territoryPaneEl.appendChild(sharedRenderer._container);
@@ -6927,14 +7072,21 @@ function updateMap(year, month, cacheOnly = false, force = false) {
             console.log(`🌊 [강 렌더링] naturalFeatures+drawings 합계 ${riverRenderedCount}개 (drawings river: ${riverDrawings.length}개)`);
         }
 
-        // 새 레이어가 모두 그려진 뒤 다음 프레임에서 기존 레이어 제거 (깜빡임 방지)
-        requestAnimationFrame(() => {
+        const removePreviousTerritoryLayers = () => {
             if (oldTerritoryLayerGroup) {
                 oldTerritoryLayerGroup.clearLayers();
                 map.removeLayer(oldTerritoryLayerGroup);
             }
-            oldRenderers.forEach(r => { try { map.removeLayer(r); } catch(e) {} });
-        });
+            for (const renderer of oldRenderers) {
+                if (!window._territoryRenderers.includes(renderer)) map.removeLayer(renderer);
+            }
+        };
+        if (isLiteMap()) {
+            // Drop old paths and canvases before the next 2D paint, including on mode changes.
+            removePreviousTerritoryLayers();
+        } else {
+            requestAnimationFrame(removePreviousTerritoryLayers);
+        }
 
         // 🚩 [추가] 유저 기여(복원) 렌더링
         if (layerVisibility.userContributions) {
@@ -7495,7 +7647,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
         window._3dCastleData = []; // 3D용 castle 원본 데이터 수집 배열
 
         // ── 3D용 마커 데이터: LOD/viewport 필터 없이 전체 시간 유효 마커 수집 ──
-        if (Array.isArray(castles)) {
+        if (!isLiteMap() && Array.isArray(castles)) {
             const _3dTotalMonths = yearMonthToTotalMonths(year, month);
             castles.forEach(castle => {
                 if (!castle) return;
@@ -7558,7 +7710,8 @@ function updateMap(year, month, cacheOnly = false, force = false) {
 
         _mapTiming?.phase('marker-data');
         // � [메모리 최적화] 마커 렌더링 시 현재 padded bounds 기록 (moveend 재렌더링 판단용)
-        window._lastMarkerRenderBounds = map.getBounds().pad(1.0);
+        window._lastMarkerRenderBounds = map.getBounds().pad(isLiteMap() ? liteViewportPadding : 1.0);
+        if (isLiteMap()) liteRenderedZoom = map.getZoom();
 
         // 국가명은 수도가 나타나기 전 거시 LOD에서만 갱신
         if(window._prefer2dEditing === true&&!window._is3dMode){
@@ -7613,13 +7766,18 @@ function updateMap(year, month, cacheOnly = false, force = false) {
         // 🚀 [최적화] 뷰포트 밖 마커 스킵을 위한 현재 화면 범위 캐싱
         const _viewBounds = map.getBounds();
         // 🚀 [모바일 메모리 최적화] 모바일은 패딩 50%, 데스크톱은 150%
-        const _viewPadded = _viewBounds.pad(isMobileOnLoad ? 0.5 : 1.5);
+        const liteMarkers = isLiteMap();
+        const _viewPadded = _viewBounds.pad(liteMarkers ? liteViewportPadding : isMobileOnLoad ? 0.5 : 1.5);
+        const markerSouth = _viewPadded.getSouth(), markerNorth = _viewPadded.getNorth();
+        const markerWest = _viewPadded.getWest(), markerEast = _viewPadded.getEast();
         
         labelLayerGroup.clearLayers(); // 🚩 [추가] 라벨 레이어 클리어
         castleLayerGroup.clearLayers();
         naturalFeatureLayerGroup.clearLayers();
         allCastleMarkers.length = 0; // 🚀 [최적화] 매 렌더링 시 마커 트래킹 배열 초기화 (length=0으로 재사용)
         castles.forEach(castle => {
+            if (liteMarkers && !(castle.lat >= markerSouth && castle.lat <= markerNorth
+                && castle.lng >= markerWest && castle.lng <= markerEast)) return;
             // 장소의 과거·미래 속성이 아니라 현재 연·월에 활성화된 기록만 LOD 판정에 사용한다.
             const _filterHistoryInfo = getActiveHistoryInfo(
                 castle.history,
@@ -7781,6 +7939,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                 let popupTimeout;
                 
                 marker.on('mouseover', function(e) {
+                    if (isLiteMap()) return;
                     clearTimeout(popupTimeout);
                     if (currentOpenPopup && currentOpenPopup !== this) {
                         currentOpenPopup.closePopup();
@@ -7804,6 +7963,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                 });
                 
                 marker.on('mouseout', function(e) {
+                    if (isLiteMap()) return;
                     popupTimeout = setTimeout(() => {
                         const popup = this.getPopup();
                         if (!popup || !popup._container || !popup._container.matches(':hover')) {
@@ -8131,6 +8291,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                     let popupTimeout;
                     
                     marker.on('mouseover', function(e) {
+                        if (isLiteMap()) return;
                         clearTimeout(popupTimeout);
                         // 이전 팝업 닫기
                         if (currentOpenPopup && currentOpenPopup !== this) {
@@ -8153,6 +8314,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                     });
                     
                     marker.on('mouseout', function(e) {
+                        if (isLiteMap()) return;
                         popupTimeout = setTimeout(() => {
                             const popup = this.getPopup();
                             if (!popup || !popup._container || !popup._container.matches(':hover')) {
@@ -8246,6 +8408,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                 let popupTimeout;
                 
                 marker.on('mouseover', function(e) {
+                    if (isLiteMap()) return;
                     clearTimeout(popupTimeout);
                     // 이전 팝업 닫기
                     if (currentOpenPopup && currentOpenPopup !== this) {
@@ -8268,6 +8431,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
                 });
                 
                 marker.on('mouseout', function(e) {
+                    if (isLiteMap()) return;
                     popupTimeout = setTimeout(() => {
                         const popup = this.getPopup();
                         if (!popup || !popup._container || !popup._container.matches(':hover')) {
@@ -8385,8 +8549,16 @@ function updateMap(year, month, cacheOnly = false, force = false) {
             });
             marker.bindPopup(popupHtml, { autoClose: false, closeOnClick: false });
             let capTimeout;
-            marker.on('mouseover', function() { clearTimeout(capTimeout); if (currentOpenPopup && currentOpenPopup !== this) currentOpenPopup.closePopup(); this.openPopup(); currentOpenPopup = this; });
-            marker.on('mouseout', function() { capTimeout = setTimeout(() => { const p=this.getPopup(); if(!p||!p._container||!p._container.matches(':hover')) this.closePopup(); }, 300); });
+            marker.on('mouseover', function() {
+                if (isLiteMap()) return;
+                clearTimeout(capTimeout);
+                if (currentOpenPopup && currentOpenPopup !== this) currentOpenPopup.closePopup();
+                this.openPopup();
+                currentOpenPopup = this;
+            });
+            marker.on('mouseout', function() {
+                if (isLiteMap()) return;
+                capTimeout = setTimeout(() => { const p=this.getPopup(); if(!p||!p._container||!p._container.matches(':hover')) this.closePopup(); }, 300); });
             marker.on('popupopen', function(e) {
                 const popup = e.popup;
                 if (popup && popup._container) {
@@ -8504,11 +8676,13 @@ function updateMap(year, month, cacheOnly = false, force = false) {
 
             let sptTimeout;
             marker.on('mouseover', function() {
+                if (isLiteMap()) return;
                 clearTimeout(sptTimeout);
                 if (currentOpenPopup && currentOpenPopup !== this) currentOpenPopup.closePopup();
                 this.openPopup(); currentOpenPopup = this;
             });
             marker.on('mouseout', function() {
+                if (isLiteMap()) return;
                 sptTimeout = setTimeout(() => {
                     const popup = this.getPopup();
                     if (!popup || !popup._container || !popup._container.matches(':hover')) this.closePopup();
@@ -8736,6 +8910,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
               let popupTimeout;
               
               marker.on('mouseover', function(e) {
+                if (isLiteMap()) return;
                 clearTimeout(popupTimeout);
                 // 이전 팝업 닫기
                 if (currentOpenPopup && currentOpenPopup !== this) {
@@ -8770,6 +8945,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
               });
               
               marker.on('mouseout', function(e) {
+                  if (isLiteMap()) return;
                 popupTimeout = setTimeout(() => {
                     const popup = this.getPopup();
                     if (!popup || !popup._container || !popup._container.matches(':hover')) {
@@ -8829,7 +9005,7 @@ function updateMap(year, month, cacheOnly = false, force = false) {
 
 // Compare the rendered text bounds across visible place and castle layers.
 function _applyMarkerLabelDeclutter() {
-    if (window._is3dMode) return;
+    if (window._is3dMode || (isLiteMap() && liteViewportMoving)) return;
     const entries = [];
     for (const layer of [castleLayerGroup, labelLayerGroup, naturalFeatureLayerGroup]) {
         for (const item of layer.getLayers()) {
@@ -8849,7 +9025,7 @@ function _applyMarkerLabelDeclutter() {
     MapLabelPlacement.apply(entries, map.getContainer(), map.getZoom());
 }
 window._applyMarkerLabelDeclutter = _applyMarkerLabelDeclutter;
-map.on('zoomend resize', () => requestAnimationFrame(_applyMarkerLabelDeclutter));
+map.on('zoomend resize', () => { if (!isLiteMap()) requestAnimationFrame(_applyMarkerLabelDeclutter); });
 
 // 🚀 [최적화] getCountryInfoById 캐시 — countries.find() 반복 호출 방지
 let _countryLookupMap = null;
@@ -10351,12 +10527,12 @@ const loadingMessages = [
       // 🎯 [핵심] 캐시 데이터 먼저 확인 (초기화 전에!)
       const cachedCountries = localStorage.getItem('countries_cache');
       const territoriesPromise = loadTerritoriesFromCache();
-      const eventsPromise = mobileFirstPaint ? Promise.resolve([]) : loadEventsFromCache();
-      const drawingsPromise = mobileFirstPaint ? Promise.resolve([]) : loadDrawingsFromCache();
-      const contributionsPromise = mobileFirstPaint ? Promise.resolve([]) : loadContributionsFromCache();
+      const eventsPromise = lightweightStartup ? Promise.resolve([]) : loadEventsFromCache();
+      const drawingsPromise = lightweightStartup ? Promise.resolve([]) : loadDrawingsFromCache();
+      const contributionsPromise = lightweightStartup ? Promise.resolve([]) : loadContributionsFromCache();
       // 🔔 [v3.9] castle 버전 체크 + 캐시 로드를 병렬로 (버전이 더 최신이면 캐시 무효화)
       // 모바일 첫 페인트를 버전 API 왕복에 묶지 않는다. 데이터 변경 감지는 뒤의 폴링이 맡는다.
-      const castleVersionPromise = mobileFirstPaint ? Promise.resolve(null) : fetchCastleVersion();
+      const castleVersionPromise = lightweightStartup ? Promise.resolve(null) : fetchCastleVersion();
       const castlesPromise = loadCastlesFromCache(); // 🚀 [추가] Castles 캐시 우선 로드
       
       // 병렬 대기 (castles 포함)
@@ -10517,7 +10693,7 @@ const loadingMessages = [
               if (_guestTok) {
                   const _guestPay = JSON.parse(atob(_guestTok.split('.')[1]));
                   if (_guestPay && _guestPay.isGuest) {
-                      if (!mobileFirstPaint) layerVisibility.activityFeed = true;
+                      if (!mobileFirstPaint && !isLiteMap()) layerVisibility.activityFeed = true;
                       document.body.classList.add('guest-mode');
                       console.log('🧳 [게스트] 활동소식 패널 강제 ON');
                   }
@@ -10627,7 +10803,8 @@ const loadingMessages = [
           
           // 🚀 [백그라운드 로딩] events — idle 시점에 로드, TTL 30분 캐시
           console.log('📅 [백그라운드] events 데이터 로딩 예약 (idle defer)...');
-          if (!mobileFirstPaint) defer(() => {
+          if (!lightweightStartup) defer(() => {
+            if (isLiteMap()) return;
             if (events.length > 0 && !isCacheStale('events')) {
                 console.log(`⏭️ [idle] events 캐시 유효 (${events.length}개) → 스킵`);
                 return;
@@ -10863,7 +11040,8 @@ const loadingMessages = [
           })();
           
           // 🚀 [idle defer] drawings — TTL 30분, 지우개 저장 직후는 스킵
-          if (!mobileFirstPaint) defer(() => {
+          if (!lightweightStartup) defer(() => {
+            if (isLiteMap()) return;
             if (drawings.length > 0 && !isCacheStale('drawings')) {
                 console.log(`⏭️ [idle] drawings 캐시 유효 (${drawings.length}개) → 스킵`);
                 return;
@@ -10963,7 +11141,8 @@ const loadingMessages = [
           
           // 1️⃣ history 데이터 (2,221개) — idle 시점에 로드
           console.log('📚 history 데이터 idle defer 예약...');
-          if (!mobileFirstPaint) defer(async () => {
+          if (!lightweightStartup) defer(async () => {
+            if (isLiteMap()) return;
               try {
                   history = await fetchData('history');
                   console.log(`✅ history 백그라운드 로드 완료: ${history.length}개`);
@@ -11122,7 +11301,7 @@ const loadingMessages = [
       //  - desktop: quality-first (buffer 2ring, concurrent 8, swap threshold 0.85)
       //  - mobile : conservative (buffer 1ring, concurrent 4, swap threshold 0.72)
       // ═══════════════════════════════════════════════════════════════════════
-      const _tileDeviceMode = /Mobi|Android|iPhone/i.test(navigator.userAgent) ? 'mobile' : 'desktop';
+      const _tileDeviceMode = isLiteMap() || /Mobi|Android|iPhone/i.test(navigator.userAgent) ? 'mobile' : 'desktop';
       const _tileStrategyConfig = _tileDeviceMode === 'mobile' ? {
           bufferDeg:              0,    // 모바일은 보이는 뷰포트만 먼저 로드 (주변 5° 대형 타일 제외)
           prefetchNextZoomDeg:    false,
@@ -11403,7 +11582,8 @@ const loadingMessages = [
       }
 
       // 타일 파일 1개 fetch → feature 배열 반환 (메모리 LRU 캐시 + 브라우저 캐시 활용)
-      async function _fetchTile(tile, origin, basePath, version) {
+      async function _fetchTile(tile, origin, basePath, version, signal) {
+          if (signal?.aborted) return [];
           if (_loadedTileFiles.has(tile.filename)) { _tileResidency.touch(tile.filename); return []; } // already merged
           if (_loadingTileFiles.has(tile.filename)) return []; // 현재 로딩 중
           // 🎨 [Quality-first] 메모리 LRU 캐시 확인 (force-refresh 후에도 재fetch 없이 즉시 복원)
@@ -11418,16 +11598,17 @@ const loadingMessages = [
           _loadingTileFiles.add(tile.filename);
           try {
               const url = `${origin}${basePath}/${tile.filename}?v=${encodeURIComponent(_tileContentVersion || version)}`;
-              const resp = await fetch(url); // 브라우저 캐시 허용 (no-cache 헤더 제거)
+              const resp = await fetch(url, signal ? { signal } : undefined); // 브라우저 캐시 허용
               if (!resp.ok) { console.warn(`타일 로드 실패: ${tile.filename}`); return []; }
               const data = await resp.json();
-              if (generation !== _territoryTileGeneration) return [];
+              if (signal?.aborted || generation !== _territoryTileGeneration) return [];
               const features = _protectSavedTerritoryFeatures(data.features || [], true);
               _loadedTileFiles.add(tile.filename);
               _tileCacheSet(tile.filename, features);
               _tileResidency.track(tile.filename, features);
               return features;
           } catch(e) {
+              if (e.name === 'AbortError') return [];
               console.warn(`타일 오류: ${tile.filename}`, e);
               return [];
           } finally {
@@ -11681,7 +11862,7 @@ const loadingMessages = [
       // moveend 시 아직 안 로드된 새 뷰포트 타일 lazy-load
       // 🔄 [Coverage-based Swap] required 타일이 threshold 이상 준비될 때만 렌더링 호출
       async function _loadNewViewportTiles(boundsOverride = null) {
-          if (_tileLoadBg) return 0;
+          if (_tileLoadBg || (isLiteMap() && liteViewportMoving)) return 0;
           // 🔒 동시 실행 방지 — 진행 중이면 재실행 플래그만 세우고 리턴
           if (window._tileViewportLoading) {
               window._tileViewportPending = true;
@@ -11690,6 +11871,8 @@ const loadingMessages = [
           }
           window._tileViewportLoading = true;
           window._tileViewportPending = false;
+          const request = isLiteMap() ? new AbortController() : null;
+          if (request) liteViewportTileRequest = request;
           let addedTotal = 0;
           let removedTotal = 0;
           try {
@@ -11701,6 +11884,7 @@ const loadingMessages = [
                   return;
               }
           }
+          if (request?.signal.aborted) return 0;
           const origin  = window.location.origin;
           const version = new Date().toDateString();
           const vb = boundsOverride || map.getBounds();
@@ -11723,7 +11907,7 @@ const loadingMessages = [
 
           if (newRequired.length === 0) {
               // 새로 로드할 필요 없고 coverage 충분하면 렌더링
-              if (coverage >= threshold && typeof updateVisibleTerritories === 'function') {
+              if (!isLiteMap() && coverage >= threshold && typeof updateVisibleTerritories === 'function') {
                   updateVisibleTerritories();
               }
           } else {
@@ -11737,7 +11921,7 @@ const loadingMessages = [
 
               // ── 📦 메타타일 우선 로드 (사용 가능한 경우) ─────────────────
               let metaFeaturesAll = [];
-              if (_tileStrategyConfig.useMetatile && _metaIndexCache) {
+              if (!request && _tileStrategyConfig.useMetatile && _metaIndexCache) {
                   // 뷰포트에 필요한 메타타일 추출 (이미 로드된 것 제외)
                   const metaRequired = _tilesForBounds(_metaIndexCache, vBounds, TILE_BUFFER_DEG)
                       .filter(m => !_loadedMetaFiles.has(m.filename) && !_loadingMetaFiles.has(m.filename));
@@ -11755,11 +11939,11 @@ const loadingMessages = [
                           )).flat();
                           if (batchFeatures.length > 0) {
                               metaFeaturesAll = metaFeaturesAll.concat(batchFeatures);
-                              _mergeFeatures(batchFeatures);
+                              addedTotal += _mergeFeatures(batchFeatures);
                           }
                           // 메타타일 배치마다 coverage 재계산
                           const nowMeta = requiredTiles.filter(t => _loadedTileFiles.has(t.filename)).length;
-                          if ((totalRequired === 0 ? 1 : nowMeta / totalRequired) >= threshold &&
+                          if (!isLiteMap() && (totalRequired === 0 ? 1 : nowMeta / totalRequired) >= threshold &&
                               typeof updateVisibleTerritories === 'function') {
                               updateVisibleTerritories();
                           }
@@ -11771,22 +11955,24 @@ const loadingMessages = [
               // (메타타일 로드 후 _loadedTileFiles 마킹됐으므로 재계산)
               const remaining = newRequired.filter(t => !_loadedTileFiles.has(t.filename) && !_loadingTileFiles.has(t.filename));
 
-              for (let i = 0; i < remaining.length; i += TILE_MAX_CONCURRENT) {
-                  const batch = remaining.slice(i, i + TILE_MAX_CONCURRENT);
+              const concurrency = request ? 2 : TILE_MAX_CONCURRENT;
+              for (let i = 0; i < remaining.length && !request?.signal.aborted; i += concurrency) {
+                  const batch = remaining.slice(i, i + concurrency);
                   const features = (await Promise.all(
-                      batch.map(t => _fetchTile(t, origin, _tilesBasePathCache, version))
+                      batch.map(t => _fetchTile(t, origin, _tilesBasePathCache, version, request?.signal))
                   )).flat();
                   addedTotal += _mergeFeatures(features);
 
                   // 배치 완료마다 coverage 재계산 → threshold 넘으면 즉시 렌더링
                   const nowReady   = requiredTiles.filter(t => _loadedTileFiles.has(t.filename)).length;
                   const nowCoverage = totalRequired === 0 ? 1 : nowReady / totalRequired;
-                  if (nowCoverage >= threshold && typeof updateVisibleTerritories === 'function') {
+                  if (!isLiteMap() && nowCoverage >= threshold && typeof updateVisibleTerritories === 'function') {
                       updateVisibleTerritories(); // coverage 충족 즉시 swap
                   }
               }
           }
 
+          if (request?.signal.aborted) return addedTotal;
           removedTotal += _pruneTerritoryTiles(requiredTiles);
           _updateTerritoryBtn();
 
@@ -11816,12 +12002,12 @@ const loadingMessages = [
                   .forEach(t => bgTiles.push(t));
           }
 
-          if (bgTiles.length > 0) {
+          if (!isLiteMap() && bgTiles.length > 0) {
               // background: 낮은 concurrency로 조용히 prefetch
               const bgLimit = Math.max(2, Math.floor(TILE_MAX_CONCURRENT / 2));
               setTimeout(async () => {
                   for (let i = 0; i < bgTiles.length; i += bgLimit) {
-                      if (allTerritoriesLoaded) break;
+                      if (allTerritoriesLoaded || isLiteMap()) break;
                       const batch = bgTiles.slice(i, i + bgLimit);
                       const features = (await Promise.all(
                           batch.map(t => _fetchTile(t, origin, _tilesBasePathCache, version))
@@ -11833,6 +12019,8 @@ const loadingMessages = [
           }
 
           } finally {
+              if (request && liteViewportTileRequest === request) liteViewportTileRequest = null;
+              if ((addedTotal > 0 || removedTotal > 0) && isLiteMap()) scheduleLiteViewportPaint(true);
               window._tileViewportLoading = false;
               // 로딩 중 새 뷰포트 이동이 있었으면 즉시 재실행
               if (window._tileViewportPending) {
@@ -13167,13 +13355,22 @@ const loadingMessages = [
       // 🚀 [Tile Prefetch] move throttle — device-mode 기반 (desktop: 80ms / mobile: 140ms)
       // 이동 중 throttle preload, moveend 에서 finalize (부족분 보강)
       let _moveTileThrottleTimer = null;
+      map.on('movestart', () => {
+          if (!isLiteMap()) return;
+          liteViewportMoving = true;
+          map.getContainer().classList.add('lite-map-moving');
+          liteViewportTileRequest?.abort();
+          clearTimeout(liteViewportPaintTimer);
+          clearTimeout(liteTerritoryTileTimer);
+      });
       map.on('move', () => {
+          if (isLiteMap()) return;
           _updatePanVelocity(); // 🧭 방향성 prefetch용 velocity 추적
           if (!layerVisibility.territoryPolygon || allTerritoriesLoaded) return;
           if (_moveTileThrottleTimer) return; // throttle 중
           _moveTileThrottleTimer = setTimeout(() => {
               _moveTileThrottleTimer = null;
-              if (!window._tileViewportLoading) _loadNewViewportTiles();
+              if (!isLiteMap() && !window._tileViewportLoading) _loadNewViewportTiles();
           }, MOVE_THROTTLE_MS); // device-mode 기반 (desktop: 80ms / mobile: 140ms)
       });
       
@@ -13183,6 +13380,16 @@ const loadingMessages = [
           const moveEndZoom = map.getZoom();
           const causedByZoom = Math.abs(moveEndZoom - _lastMoveEndZoom) > 0.001;
           _lastMoveEndZoom = moveEndZoom;
+          if (isLiteMap()) {
+              liteViewportMoving = false;
+              map.getContainer().classList.remove('lite-map-moving');
+              scheduleLiteViewportPaint();
+              clearTimeout(liteTerritoryTileTimer);
+              liteTerritoryTileTimer = setTimeout(() => {
+                  if (isLiteMap() && layerVisibility.territoryPolygon && !allTerritoriesLoaded) _loadNewViewportTiles();
+              }, 150);
+              return;
+          }
           if (causedByZoom) return;
 
           // 디바운스: 지도 이동이 끝난 후 territory 재렌더링
@@ -13211,7 +13418,7 @@ const loadingMessages = [
                   const { year, month } = typeof getCurrentYearMonth === 'function'
                       ? getCurrentYearMonth()
                       : { year: parseInt(yearInput?.value || 400), month: 1 };
-                  window._lastMarkerRenderBounds = map.getBounds().pad(isMobileOnLoad ? 0.5 : 1.0);
+                  window._lastMarkerRenderBounds = map.getBounds().pad(isLiteMap() ? 0.3 : isMobileOnLoad ? 0.5 : 1.0);
                   updateMap(year, month, false, true);
               }, isMobileOnLoad ? 1000 : 600);
           }
@@ -13230,6 +13437,7 @@ const loadingMessages = [
       // 조정기가 맡으므로 여기서 다시 전면 렌더하지 않는다.
       map.on('zoomend', () => {
           window._isZooming = false;
+          if (isLiteMap()) return; // moveend handles zoom and pan in the same queue.
           // 타일 선로딩
           if (layerVisibility.territoryPolygon) {
               clearTimeout(window._zoomendTileTimer);
@@ -13243,6 +13451,7 @@ const loadingMessages = [
       // 🔧 [전면 재작성] updateVisibleTerritories — 매 호출마다 현재 연도 기준으로 완전 재렌더링
       // 누적 방식(이전)은 연도 변경 시 이전 국가명/폴리곤이 잔류하는 버그 유발
       function updateVisibleTerritories() {
+          if (isLiteMap()) return scheduleLiteViewportPaint(true);
           // 🔄 줌 애니메이션 중에는 차단 (zoomend에서 1회 렌더)
           if (window._isZooming) return;
           // 벡터 모드는 MapLibre가 pan/zoom을 GPU로 처리한다. 국가 판정은 연도·마커 변경 시
@@ -13942,7 +14151,7 @@ const loadingMessages = [
         const yearText = year < 0 ? `기원전 ${Math.abs(year)}년` : `서기 ${year}년`;
         combinedSlider.setAttribute('aria-valuetext', `${yearText} ${month}월`);
         const tooltip = document.getElementById('slider-year-tooltip');
-        if (tooltip) tooltip.textContent = year < 0 ? yearText : `${year}년`;
+        if (tooltip) tooltip.textContent = String(year);
     }
 
     function createSliderTicks() {
@@ -15551,7 +15760,7 @@ const loadingMessages = [
             if (layerVisibility.timeline) updateTimelineScroll();
             if (layerVisibility.historyPanel || layerVisibility.captionPanel) scheduleHistoryPanelUpdate(year);
         };
-        if (mobileFirstPaint && !cacheOnly && !forceMap) {
+        if ((mobileFirstPaint || isLiteMap()) && !cacheOnly && !forceMap) {
             // 날짜를 먼저 보여주고, 연속 탭으로 건너뛴 중간 연도는 렌더링하지 않는다.
             updateUI(year, month);
             clearTimeout(_mobileTimeCommitTimer);
@@ -16401,7 +16610,7 @@ const loadingMessages = [
         linkedHeroIllustration.classList.remove('open');
         window._historyOpenedFromHeroDetail = true;
       }
-      const year = Number(record.year);
+      const year = _historyRecordYear(record.year);
       const month = Number(record.month) || 1;
       window._historyRecordFocusRequest = {
         id:String(record.id),
@@ -16420,6 +16629,15 @@ const loadingMessages = [
       window.bringLinkedDetailPanelToFront?.('history');
       const menuCheckbox = document.getElementById('menu-layer-history');
       if (menuCheckbox) menuCheckbox.checked = true;
+      const showExactArticle = async () => {
+        const content = document.getElementById('map-all-records-content');
+        if (!content) return;
+        window._historyRecordFocusRequest = null;
+        const host = document.createElement('div');
+        content.replaceChildren(host);
+        await _showHistoryPanelSearchDetail({ _id:record.id, type:record.type, year, month }, host);
+      };
+      if (year === null) return showExactArticle();
       await updateHistoryPanel(year);
       if (!_focusRequestedHistoryRecord(year)) {
         // 같은 연도에 원전 사료가 100건을 넘으면 연도 목록 응답에서 대상이 잘릴 수 있다.
@@ -16444,7 +16662,7 @@ const loadingMessages = [
         } catch (error) {
           console.warn('연결된 역사 기록 단건 보충 조회 실패:', error);
         }
-        _focusRequestedHistoryRecord(year);
+        if (!_focusRequestedHistoryRecord(year)) await showExactArticle();
       }
     };
 
@@ -27854,7 +28072,7 @@ kingSelect.addEventListener('change', () => {
                 const { year, month } = totalMonthsToYearMonth(Number(combinedSlider.value));
                 const current = getCurrentYearMonth();
                 if (current.year === year && current.month === month) return;
-                nextTimelineMapPreview = performance.now() + (mobileFirstPaint ? 120 : 85);
+                nextTimelineMapPreview = performance.now() + (window._mapPerformanceMode === 'lite' ? 150 : mobileFirstPaint ? 120 : 85);
                 yearInput.value = year;
                 monthInput.value = month;
                 updateMap(year, month);
@@ -29491,7 +29709,7 @@ kingSelect.addEventListener('change', () => {
             if (checkbox) {
                 checkbox.checked = layerVisibility[layerName] === true;
                 checkbox.addEventListener('change', () => {
-                    if (mobileFirstPaint) mobileLayerTouched = true;
+                    if (mobileFirstPaint || isLiteMap()) mobileLayerTouched = true;
                     layerVisibility[layerName] = checkbox.checked;
                     loadMobileOptionalLayer(layerName);
                     if (BROWSER_PANEL_KEYS.includes(layerName)) persistBrowserPanelConfiguration();
@@ -30015,6 +30233,7 @@ kingSelect.addEventListener('change', () => {
             let mlMap     = null;
             let mlOverlay = null;   // 전체화면 div
             let is3d      = false;
+            let globeEntry = 0;
             let _3dMarkers = [];    // maplibregl.Marker 인스턴스 목록 (culling용)
             let _3dMarkersMap = new Map(); // key→Marker (깜빡임 없는 diff 갱신용)
             // 레이어 토글 등 외부 UI에서 3D 마커 캐시를 비울 수 있도록 참조를 노출한다.
@@ -30032,19 +30251,16 @@ kingSelect.addEventListener('change', () => {
             let orbitOn   = false;
             let orbitTimer = null;
 
-            function get3dTerritoryBasemapOpacity() {
-                // 영상의 산세는 유지하면서 국가색이 배경에 묻히지 않게 한다.
-                const mode = window._historyGlobeBasemap || 'vector';
-                if (mode === 'night') return 0.10;
-                if (mode === 'terrain') return 0.40;
-                if (mode === 'satellite') return 0.44;
-                return 0.35;
-            }
-
             function get3dTerritoryFillOpacity() {
-                return ['case', ['==', ['get', 'country_id'], '__unowned__'],
-                    window._historyGlobeBasemap === 'night' ? 0.03 : 0.18,
-                    get3dTerritoryBasemapOpacity()];
+                const night = window._historyGlobeBasemap === 'night';
+                // The hierarchy worker returns non-overlapping pieces. Raw
+                // previews and fallbacks can still overlap, so paint them lighter.
+                const resolved = ['==', ['get', 'merged'], 1];
+                return ['case',
+                    ['==', ['get', 'country_id'], '__unowned__'],
+                    ['case', resolved, night ? 0.03 : 0.18, night ? 0.01 : 0.06],
+                    ['case', resolved, night ? 0.10 : 0.45, night ? 0.07 : 0.30]
+                ];
             }
 
             function apply3dTerritoryBasemapOpacity() {
@@ -30359,10 +30575,10 @@ kingSelect.addEventListener('change', () => {
                 document.head.appendChild(s);
             }
             // 페이지 로드 후 idle 시 MapLibre 사전 로드 (3D 첫 진입 속도 개선)
-            if ('requestIdleCallback' in window) {
-                requestIdleCallback(() => loadMapLibre(() => {}), { timeout: 6000 });
-            } else {
-                setTimeout(() => loadMapLibre(() => {}), 4000);
+            if (!isLiteMap()) {
+                const preload = () => { if (!isLiteMap()) loadMapLibre(() => {}); };
+                if ('requestIdleCallback' in window) requestIdleCallback(preload, { timeout:6000 });
+                else setTimeout(preload, 4000);
             }
 
             // ── 현재 연도로 표시할 영토 필터링 → GeoJSON FeatureCollection ──
@@ -32044,13 +32260,10 @@ kingSelect.addEventListener('change', () => {
                     if (now - _last3dCullAt < minInterval) return;
                     _last3dCullAt = now;
 
-                    // project()/unproject() use CSS pixels. MapLibre's mobile
-                    // pixelRatio can be lower than window.devicePixelRatio, so
-                    // dividing the backing-store size by the device DPR makes
-                    // the visible box far too short and culls the lower map.
-                    const canvasRect = _cullCanvas.getBoundingClientRect();
-                    const cw = _cullCanvas.clientWidth || canvasRect.width;
-                    const ch = _cullCanvas.clientHeight || canvasRect.height;
+                    // Projection uses the CSS dimensions set when MapLibre resizes.
+                    const cw = parseFloat(_cullCanvas.style.width);
+                    const ch = parseFloat(_cullCanvas.style.height);
+                    if (!cw || !ch) return;
                     const cameraCenter=_m.getCenter(),cameraPadding=_m.getPadding?.();
                     // DEM tiles can shift projected points without moving the camera.
                     // Keep terrain's existing culling until its elevations settle.
@@ -32074,17 +32287,16 @@ kingSelect.addEventListener('change', () => {
                     const _visibleAngle = Math.max(30, Math.min(82,
                         82 - _pitch * 0.65 - Math.max(0, _z - 2.5) * 8));
                     const _horizonDot = Math.cos(_visibleAngle * Math.PI / 180);
-                    // 기준점: 화면 하단 중앙을 지도 좌표로 변환
-                    const _bottomCenter = _mobile3dPerformance ? null : _m.unproject([cw / 2, ch]);
-                    // 모바일에서는 마커마다 거리 계산하는 원근 페이드를 생략한다.
-                    const _midPoint = _mobile3dPerformance ? null : _m.unproject([cw / 2, ch / 2]);
-                    const _fadeStartKm = _mobile3dPerformance ? 0
-                        : _haverDist(_bottomCenter.lng, _bottomCenter.lat, _midPoint.lng, _midPoint.lat);
-                    const _topPoint = _mobile3dPerformance ? null : _m.unproject([cw / 2, 0]);
-                    const _maxDistKm = _mobile3dPerformance ? 0
-                        : _haverDist(_bottomCenter.lng, _bottomCenter.lat, _topPoint.lng, _topPoint.lat);
-                    // pitch가 낮으면(탑다운) 페이드 효과 약하게
-                    const _pitchFactor = Math.min(1, _pitch / 40);
+                    const pitchFactor = Math.min(1, _pitch / 40);
+                    const fadePlaces = !_mobile3dPerformance && pitchFactor > 0.1;
+                    let bottomCenter, fadeStartKm, maxDistKm;
+                    if (fadePlaces) {
+                        bottomCenter = _m.unproject([cw / 2, ch]);
+                        const midPoint = _m.unproject([cw / 2, ch / 2]);
+                        const topPoint = _m.unproject([cw / 2, 0]);
+                        fadeStartKm = _haverDist(bottomCenter.lng, bottomCenter.lat, midPoint.lng, midPoint.lat);
+                        maxDistKm = _haverDist(bottomCenter.lng, bottomCenter.lat, topPoint.lng, topPoint.lat);
+                    }
 
                     _3dMarkers.forEach(mk => {
                         const markerLngLat = mk.getLngLat();
@@ -32123,15 +32335,15 @@ kingSelect.addEventListener('change', () => {
                         const visual = el.firstElementChild;
                         if (!visual) return;
                         let opacity = '';
-                        if (_pitchFactor > 0.1) {
-                            const dist = _haverDist(_bottomCenter.lng, _bottomCenter.lat, markerLngLat.lng, markerLngLat.lat);
+                        if (fadePlaces) {
+                            const dist = _haverDist(bottomCenter.lng, bottomCenter.lat, markerLngLat.lng, markerLngLat.lat);
                             let visibility = 1;
-                            if (dist >= _maxDistKm) {
+                            if (dist >= maxDistKm) {
                                 visibility = 0;
-                            } else if (dist > _fadeStartKm) {
-                                visibility = 1 - ((dist - _fadeStartKm) / (_maxDistKm - _fadeStartKm));
+                            } else if (dist > fadeStartKm) {
+                                visibility = 1 - ((dist - fadeStartKm) / (maxDistKm - fadeStartKm));
                             }
-                            opacity = (1 - (1 - visibility) * _pitchFactor).toFixed(3);
+                            opacity = (1 - (1 - visibility) * pitchFactor).toFixed(3);
                         }
                         if (visual.style.opacity !== opacity) visual.style.opacity = opacity;
                     });
@@ -32611,6 +32823,8 @@ kingSelect.addEventListener('change', () => {
             });
 
             function enter3d() {
+                if (isLiteMap()) return;
+                const entry = ++globeEntry;
                 is3d = true;
                 if (window._enter3dPopulationMode) window._enter3dPopulationMode();
                 btn3d.classList.add('active');
@@ -32618,6 +32832,7 @@ kingSelect.addEventListener('change', () => {
                 _elevateUiFor3d();
 
                 loadMapLibre(async () => {
+                    if (!is3d || entry !== globeEntry || isLiteMap()) return;
                     // 전체화면 오버레이 생성 (1회)
                     if (!mlOverlay) {
                         mlOverlay = document.createElement('div');
@@ -32887,6 +33102,7 @@ kingSelect.addEventListener('change', () => {
                         }
                         mlOverlay.appendChild(_spinner);
                         const globeStyle = await fetchOpenFreeMapStyle();
+                        if (!is3d || entry !== globeEntry || isLiteMap()) return;
                         mlMap = new maplibregl.Map({
                             container: mlOverlay,
                             // 모든 Globe 모드는 이 벡터 스타일 하나를 공유한다.
@@ -32974,11 +33190,11 @@ kingSelect.addEventListener('change', () => {
                         mlMap.addControl({
                             onAdd(globe) {
                                 globeScaleElement = globeDistanceScale.onAdd(globe);
-                                globe.on('move', updateMapReadout);
+                                globe.on('moveend', updateMapReadout);
                                 return globeScaleElement;
                             },
                             onRemove(globe) {
-                                globe.off('move', updateMapReadout);
+                                globe.off('moveend', updateMapReadout);
                                 globeDistanceScale.onRemove();
                             }
                         });
@@ -33432,7 +33648,7 @@ kingSelect.addEventListener('change', () => {
                             // 별은 전체 화면 backdrop 하나만 사용한다.
                             // 기존 pitch 연동 WebGL 레이어는 성도가 아래로 미끄러지는 원인이므로 제거한다.
                             if (mlMap.getLayer('ml-star-layer')) mlMap.removeLayer('ml-star-layer');
-                            // zoom/move/pitch → LOD 갱신 (첫 진입 시 등록)
+                            // 줌과 기울기 변경을 포함해 이동 종료 시 LOD를 갱신한다.
                             const _lodHandler = () => {
                                 clearTimeout(window._3dZoomendTimer);
                                 window._3dZoomendTimer = setTimeout(() => {
@@ -33443,9 +33659,7 @@ kingSelect.addEventListener('change', () => {
                                 }, 150);
                             };
                             window._3dZoomMoveHandler = _lodHandler;
-                            mlMap.on('zoomend',  _lodHandler);
                             mlMap.on('moveend',  _lodHandler);
-                            mlMap.on('pitchend', _lodHandler);
                             // 첫 화면은 moveend가 발생하지 않을 수 있다. MapLibre가 계산한
                             // 현재 Globe bounds를 즉시 타일 로더에 전달해 이동 전에도 영토를 채운다.
                             if (typeof window._loadTerritoryTilesForBounds === 'function') {
@@ -33527,13 +33741,10 @@ kingSelect.addEventListener('change', () => {
                         const _tg = document.getElementById('map-tile-toggle-group');
                         if (_tg) { _tg.style.removeProperty('display'); _tg.style.removeProperty('visibility'); }
 
-                        // 🚩 zoomend/moveend/pitchend 리스너 누적 방지 — 기존 제거 후 재등록
+                        // 재진입 시 카메라 이벤트 리스너가 누적되지 않도록 한다.
                         if (window._3dZoomMoveHandler) {
-                            mlMap.off('zoomend', window._3dZoomMoveHandler);
                             mlMap.off('moveend', window._3dZoomMoveHandler);
-                            mlMap.off('pitchend', window._3dZoomMoveHandler);
                         }
-                        let _lodLastMode = null;
                         window._3dZoomMoveHandler = () => {
                             clearTimeout(window._3dZoomendTimer);
                             // LOD 모드가 바뀐 경우만 마커 재생성 (캐시 키가 이미 pitch 포함)
@@ -33549,9 +33760,7 @@ kingSelect.addEventListener('change', () => {
                                 }
                             }, 150);
                         };
-                        mlMap.on('zoomend',  window._3dZoomMoveHandler);
                         mlMap.on('moveend',  window._3dZoomMoveHandler);
-                        mlMap.on('pitchend', window._3dZoomMoveHandler);
 
                         refreshLayers();
                         _schedule3dHeroPins(true);
@@ -33566,6 +33775,8 @@ kingSelect.addEventListener('change', () => {
 
             // ── 3D 모드 종료 ──
             function exit3d() {
+                globeEntry++;
+                mlMap?.stop();
                 window._finishGlobeDrawing?.();
                 // 3D에서 보던 지점을 2D 편집 지도의 진입 지점으로 그대로 인계
                 if (mlMap && map) {
@@ -33617,11 +33828,9 @@ kingSelect.addEventListener('change', () => {
                 _refreshLayersCacheKey = null;
                 _refreshTerritoryDataKey = null;
                 _refreshMarkerKey = null;
-                // pitchend/zoomend/moveend 리스너 해제
+                clearTimeout(window._3dZoomendTimer);
                 if (window._3dZoomMoveHandler) {
-                    mlMap && mlMap.off('zoomend',  window._3dZoomMoveHandler);
                     mlMap && mlMap.off('moveend',  window._3dZoomMoveHandler);
-                    mlMap && mlMap.off('pitchend', window._3dZoomMoveHandler);
                     window._3dZoomMoveHandler = null;
                 }
 
@@ -33640,6 +33849,7 @@ kingSelect.addEventListener('change', () => {
             }
             // 햄버거 관리자 메뉴 등 IIFE 밖의 UI에서도 같은 종료 루틴을 사용한다.
             window._exitHistory3d = exit3d;
+            window._hideGlobeForLiteMap = () => { if (is3d) exit3d(); };
 
             // ── 버튼 이벤트 ──
             btn3d.addEventListener('click', () => {
@@ -33884,6 +34094,7 @@ kingSelect.addEventListener('change', () => {
 
             // 벡터 탭에서 Leaflet 래퍼 대신 순수 MapLibre Globe 엔진으로 진입한다.
             window._enterHistoryGlobe = function(initialBasemap = 'vector') {
+                if (isLiteMap()) return;
                 window._prefer2dEditing = false;
                 window._historyGlobeMode = true;
                 window._historyGlobeBasemap = initialBasemap;
@@ -34308,7 +34519,7 @@ kingSelect.addEventListener('change', () => {
             // 체크박스 변경 시 해당 레이어 토글
             mobileLayerCheckboxes.forEach(checkbox => {
                 checkbox.addEventListener('change', () => {
-                    if (mobileFirstPaint) mobileLayerTouched = true;
+                    if (mobileFirstPaint || isLiteMap()) mobileLayerTouched = true;
                     const layerName = checkbox.dataset.layer;
                     const isChecked = checkbox.checked;
                     
@@ -34699,7 +34910,7 @@ kingSelect.addEventListener('change', () => {
         // 🚩 [수정] 레이어 토글 버튼 이벤트 리스너를 다시 추가합니다.
         layerToggles.addEventListener('click', (e) => {
             if (e.target.classList.contains('layer-toggle-btn')) {
-                if (mobileFirstPaint) mobileLayerTouched = true;
+                if (mobileFirstPaint || isLiteMap()) mobileLayerTouched = true;
                 const button = e.target;
                 if (button.disabled) return;
                 const layerType = button.dataset.layer;
@@ -35145,7 +35356,7 @@ kingSelect.addEventListener('change', () => {
         const normalBtnPc = null;
 
         const switchTileLayer = (newLayerKey, clickedBtn) => {
-            if (!baseMaps[newLayerKey]) return;
+            if (!baseMaps[newLayerKey] || (isLiteMap() && newLayerKey !== '일반모드')) return;
             // 순수 MapLibre Globe가 열린 동안 위성/벡터 버튼은 지도를 닫지 않고
             // 같은 구면 위의 베이스맵만 교체한다.
             if (window._historyGlobeMode
@@ -35243,6 +35454,76 @@ kingSelect.addEventListener('change', () => {
                 updateMap(current.year, current.month, false, true);
             }
         };
+
+        const performanceSelect = document.getElementById('menu-map-performance');
+        const performanceToggle = document.getElementById('map-performance-toggle');
+        let previousGlobeBasemap = new URLSearchParams(location.search).get('basemap') === 'night' ? 'night' : 'satellite';
+
+        function syncPerformanceControls() {
+            if (performanceSelect) performanceSelect.value = window._mapPerformanceMode;
+            if (performanceToggle) {
+                performanceToggle.textContent = isLiteMap() ? '고사양 모드로 전환' : '저사양 모드로 전환';
+            }
+        }
+        syncPerformanceControls();
+
+        window._setMapPerformanceMode = mode => {
+            if (!['standard', 'lite'].includes(mode) || mode === window._mapPerformanceMode) return;
+            window._mapPerformanceMode = mode;
+            document.documentElement.dataset.mapPerformance = mode;
+            syncPerformanceControls();
+            try { localStorage.setItem('koreamanri:map-performance', mode); } catch (_) {}
+            map.options.inertia = !isLiteMap();
+
+            if (isLiteMap()) {
+                previousGlobeBasemap = window._historyGlobeBasemap || previousGlobeBasemap;
+                document.body.classList.remove('map-wheel-zooming');
+                const macroLabels = map.getPane('macroLabelPane');
+                if (macroLabels) macroLabels.style.opacity = '1';
+                window._prefer2dEditing = true;
+                window._hideGlobeForLiteMap?.();
+                clearLeafletTerritoryRender();
+                _globeTerritoryMergeSequence++;
+                historyVectorHierarchyPending = false;
+                window._3dTerritoryData = null;
+                window._3dPopulationAnchors = [];
+                window._3dPopulationVisibleMasks = [];
+                clearTimeout(updateTerritoryTimeout);
+                clearTimeout(window._moveendMarkerTimer);
+                clearTimeout(window._moveendTileTimer);
+                clearTimeout(window._zoomendTileTimer);
+                clearTimeout(window._zoomendMarkerTimer);
+                switchTileLayer('일반모드', null);
+                showLiteTiles();
+                map.getContainer().style.visibility = '';
+                map.invalidateSize({ animate:false, pan:false });
+                window._markInitialGlobeReady?.();
+                requestUpdateMap(true);
+            } else {
+                liteViewportMoving = false;
+                map.getContainer().classList.remove('lite-map-moving');
+                liteViewportTileRequest?.abort();
+                liteViewportNeedsPaint = false;
+                clearTimeout(liteViewportPaintTimer);
+                clearTimeout(liteTerritoryTileTimer);
+                removeLiteTiles();
+                clearLeafletTerritoryRender();
+                window._prefer2dEditing = false;
+                window._historyMapMode = window._historyVectorMode = true;
+                document.body.classList.add('history-map-mode', 'history-vector-mode');
+                setHistoryCoastlineVisible(true, true);
+                const { year, month } = getCurrentYearMonth();
+                updateMap(year, month, false, true);
+                window._enterHistoryGlobe(previousGlobeBasemap);
+                for (const layer of ['event', 'natural', 'rivers', 'relic']) {
+                    if (layerVisibility[layer]) loadMobileOptionalLayer(layer);
+                }
+            }
+        };
+        performanceSelect?.addEventListener('change', () => window._setMapPerformanceMode(performanceSelect.value));
+        performanceToggle?.addEventListener('click', () => {
+            window._setMapPerformanceMode(isLiteMap() ? 'standard' : 'lite');
+        });
 
         // 🚩 [추가] 컴팩트 토글 그룹 이벤트 연결 (data-tile 없는 버튼은 제외)
         document.querySelectorAll('.map-tile-btn[data-tile]').forEach(btn => {

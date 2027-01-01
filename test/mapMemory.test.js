@@ -173,6 +173,15 @@ test('hierarchy still masks overlaps and retains distant regions after repair me
     assert.equal(output.features.length,3);
     const expected=turf.area(turf.union(turf.featureCollection([a,b,c])));
     assert.ok(Math.abs(turf.area(output)-expected)<expected*1e-8);
+
+    const city = turf.bboxPolygon([0, 0, 5, 5], { properties: { level: 'city', country_id: 'c' } });
+    const neutral = turf.bboxPolygon([4, 1, 6, 2], { properties: { level: 'city', country_id: '__unowned__' } });
+    context.self.onmessage({data:{key:'neutral',countryId:'all',mode:'hierarchy',features:[neutral,city]}});
+    const ownedPart = posted.at(-1).outline.features.find(part => part.properties.country_id === 'c');
+    const neutralPart = posted.at(-1).outline.features.find(part => part.properties.country_id === '__unowned__');
+    assert.ok(turf.booleanPointInPolygon([4.5, 1.5], ownedPart));
+    assert.ok(!turf.booleanPointInPolygon([4.5, 1.5], neutralPart));
+    assert.ok(turf.booleanPointInPolygon([5.5, 1.5], neutralPart));
 });
 
 
@@ -248,4 +257,23 @@ test('a tile response from before post-save refresh cannot overwrite current cac
     assert.equal((await pending).length,0);
     assert.equal(f.context._loadedTileFiles.has('old'),false);
     assert.equal(refreshed,1);
+});
+
+
+test('aborting an obsolete viewport tile leaves it eligible for the next request', async () => {
+    const f = tileFixture();
+    const controller = new AbortController();
+    f.context.fetch = async (_url, options) => {
+        assert.equal(options.signal,controller.signal);
+        await new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once:true }));
+    };
+    const tile = { filename:'interrupted' };
+    const pending = f.context._fetchTile(tile,'','/tiles','v1',controller.signal);
+    controller.abort();
+    assert.equal((await pending).length,0);
+    assert.equal(f.context._loadedTileFiles.has(tile.filename),false);
+    assert.equal(f.context._loadingTileFiles.has(tile.filename),false);
+    f.context.fetch = async () => ({ ok:true, json:async () => ({ features:[feature('returned')] }) });
+    assert.equal((await f.context._fetchTile(tile,'','/tiles','v1')).length,1);
+    assert.equal(f.context._loadedTileFiles.has(tile.filename),true);
 });

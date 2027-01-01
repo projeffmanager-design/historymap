@@ -97,17 +97,19 @@ test('country phase memo preserves month priority and reads edits again after ea
  assert.match(source,/finally \{getActiveHistoryInfo\._frameMemo=_previousHistoryMemo;getEffectiveCountryInfo\._frameMemo=_previousCountryMemo/);
 });
 test('stationary render frames do not repeat marker projection; camera, viewport and new chunks do',()=>{
- const {CameraGate}=require('../public/map-runtime');let now=0,projected=0,lng=0,zoom=4;
+ const {CameraGate}=require('../public/map-runtime');let now=0,projected=0,unprojected=0,lng=0,zoom=4,pitch=0;
  const marker=()=>({getLngLat:()=>({lng:0,lat:0}),getElement:()=>el}),el={style:{},dataset:{ml3dPriority:'1'},classList:{contains:()=>false}};
  const context=vm.createContext({_cullCameraGate:new CameraGate(),_last3dCullAt:0,performance:{now:()=>now},_mobile3dPerformance:false,window:{},_3dMarkers:[marker()],_haverDist:()=>1,
- _cullCanvas:{clientWidth:1000,clientHeight:800,getBoundingClientRect:()=>({width:1000,height:800})},
- _m:{getCenter:()=>({lng,lat:0}),getZoom:()=>zoom,getPitch:()=>0,getBearing:()=>0,unproject:()=>({lng:0,lat:0}),project:()=>{projected++;return{x:500,y:400};}}});
+ _cullCanvas:{style:{width:'1000px',height:'800px'}},
+ _m:{getCenter:()=>({lng,lat:0}),getZoom:()=>zoom,getPitch:()=>pitch,getBearing:()=>0,unproject:()=>{unprojected++;return{lng:0,lat:0};},project:()=>{projected++;return{x:500,y:400};}}});
  vm.runInContext(section('                _3dRenderListener = () => {', "                _m.on('render', _3dRenderListener);"),context);
  const render=()=>{now+=100;context._3dRenderListener();};for(let i=0;i<100;i++)render();assert.equal(projected,1);
  lng=1;render();assert.equal(projected,2);zoom=5;render();assert.equal(projected,3);
- context._cullCanvas.clientWidth=900;render();assert.equal(projected,4);context._3dMarkers.push(marker());render();assert.equal(projected,6);
+ context._cullCanvas.style.width='900px';render();assert.equal(projected,4);context._3dMarkers.push(marker());render();assert.equal(projected,6);
  context._m.getTerrain=()=>({source:'dem'});render();assert.equal(projected,8);render();assert.equal(projected,10);
  assert.equal(el.style.visibility,'');
+ assert.equal(unprojected,0);
+ pitch=25;render();assert.equal(unprojected,3);
 });
 
 test('country fallback checks dates only for matching names and still picks the first active match',()=>{
@@ -218,4 +220,173 @@ test('timeline territory geometry reduces preview vertices, preserves rings and 
     assert.deepEqual(ring, original);
     const edited = { ...territory, coordinates: [circle(2048, 128, 39)] };
     assert.notEqual(context.getSimplifiedGeometry(edited, previewTolerance), first);
+});
+
+
+test('mobile defaults to low-spec without overriding stored modes or early 2D links', () => {
+    const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+    const bootstrap = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+        .map(match => match[1]).find(script => script.includes("const key = 'koreamanri:map-performance'"));
+    assert.ok(bootstrap);
+    const start = (mode, href, { width = 1440, userAgent = '', platform = '', maxTouchPoints = 0 } = {}) => {
+        const links = [];
+        const window = { innerWidth: width };
+        const dataset = {};
+        const storage = new Map([['koreamanri:map-performance', mode]]);
+        let replacement;
+        vm.runInNewContext(bootstrap, {
+            window, URL, navigator:{ userAgent, platform, maxTouchPoints }, location:{ href },
+            history:{ replaceState(_state, _title, url) { replacement = url; } },
+            localStorage:{ getItem:key => storage.get(key), setItem:(key, value) => storage.set(key, value) },
+            document:{ documentElement:{ dataset }, createElement:() => ({}), head:{ appendChild:link => links.push(link) } }
+        });
+        return { window, dataset, storage, links, replacement };
+    };
+
+    const standard = start(undefined, 'https://example.test/');
+    assert.equal(standard.dataset.mapPerformance, 'standard');
+    assert.deepEqual(standard.links.map(link => link.as), ['style', 'script']);
+    for (const device of [
+        { width: 390 },
+        { width: 1100, userAgent: 'Android' },
+        { width: 1180, platform: 'MacIntel', maxTouchPoints: 5 },
+    ]) {
+        const mobile = start(undefined, 'https://example.test/', device);
+        assert.equal(mobile.dataset.mapPerformance, 'lite');
+        assert.equal(mobile.window._prefer2dEditing, true);
+        assert.equal(mobile.storage.get('koreamanri:map-performance'), undefined);
+        assert.deepEqual(mobile.links, []);
+        const override = start('standard', 'https://example.test/', device);
+        assert.equal(override.dataset.mapPerformance, 'standard');
+        assert.equal(override.links.length, 2);
+    }
+    const lite = start('lite', 'https://example.test/');
+    assert.equal(lite.dataset.mapPerformance, 'lite');
+    assert.equal(lite.window._prefer2dEditing, true);
+    assert.deepEqual(lite.links, []);
+    const direct = start('standard', 'https://example.test/?mapMode=lite&articleId=example');
+    assert.equal(direct.storage.get('koreamanri:map-performance'), 'lite');
+    assert.equal(direct.replacement.search, '?articleId=example');
+    assert.deepEqual(direct.links, []);
+});
+
+
+test('low-spec viewport updates coalesce while moving and reuse already covered bounds', () => {
+    const queue = new Map();
+    let nextId = 0;
+    let paints = 0;
+    let labels = 0;
+    const bounds = { covered:true };
+    const context = vm.createContext({
+        isLiteMap:() => true, liteViewportMoving:true,
+        liteViewportNeedsPaint:false, liteRenderedZoom:7, liteViewportPaintTimer:null,
+        window:{ _lastMarkerRenderBounds:{ contains:view => view.covered } },
+        map:{ getZoom:() => 7, getBounds:() => bounds },
+        applyLODMode:skipRender => assert.equal(skipRender,true),
+        getCurrentYearMonth:() => ({ year:1000, month:5 }),
+        updateMap:(year, month) => { assert.equal(year,1000); assert.equal(month,5); paints++; },
+        _applyMarkerLabelDeclutter:() => { labels++; },
+        requestAnimationFrame:callback => callback(),
+        setTimeout(callback) { queue.set(++nextId, callback); return nextId; },
+        clearTimeout:id => queue.delete(id)
+    });
+    vm.runInContext(section('function scheduleLiteViewportPaint(', 'function updateMap('), context);
+    const flush = () => { const jobs = [...queue.values()]; queue.clear(); jobs.forEach(job => job()); };
+    context.scheduleLiteViewportPaint(true);
+    context.scheduleLiteViewportPaint(true);
+    assert.equal(queue.size,0);
+    context.liteViewportMoving = false;
+    context.scheduleLiteViewportPaint();
+    context.scheduleLiteViewportPaint();
+    assert.equal(queue.size,1);
+    flush();
+    assert.equal(paints,1);
+
+    context.scheduleLiteViewportPaint();
+    flush();
+    assert.equal(paints,1);
+    assert.equal(labels,1);
+
+    bounds.covered = false;
+    context.scheduleLiteViewportPaint();
+    flush();
+    assert.equal(paints,2);
+});
+
+
+test('only the low-spec territory canvas overrides retina during its update', () => {
+    const calls = [];
+    const L = { Browser:{ retina:true } };
+    L.canvas = options => ({
+        options,
+        _update() { calls.push(L.Browser.retina); }
+    });
+    const context = vm.createContext({ L });
+    vm.runInContext(section('function createTerritoryCanvas(', 'function territoryIntersectsView('), context);
+    const lite = context.createTerritoryCanvas(true);
+    const standard = context.createTerritoryCanvas(false);
+    lite._update();
+    standard._update();
+    assert.deepEqual(calls,[false,true]);
+    assert.equal(L.Browser.retina,true);
+    assert.equal(lite.options.padding,0.25);
+});
+
+
+test('low-spec territory rendering keeps separate lower-level areas and applies opacity once', () => {
+    const context = vm.createContext({});
+    vm.runInContext(section('    function collectLiteTerritoryLayers(', '    function addHistoryCountryOutlineAsync('), context);
+    const make = (id, level, lng) => ({
+        id, properties:{ level },
+        geometry:{ type:'Polygon', coordinates:[[[lng,30],[lng+1,30],[lng+1,31],[lng,30]]] }
+    });
+    const broad = make('broad','country',120);
+    const distantProvince = make('distant-province','province',127);
+    const borderCity = make('border-city','city',130);
+    const neutral = make('neutral','city',131);
+    const result = context.collectLiteTerritoryLayers(new Map([
+        ['goryeo',{ features:[borderCity,broad,distantProvince],style:{ fillColor:'#e3bd4f' } }],
+        ['__unowned__',{ features:[neutral],style:{ fillColor:'#bbb' } }]
+    ]));
+    assert.deepEqual(Array.from(result.features, f=>f.id), ['neutral','broad','distant-province','border-city']);
+    assert.equal(result.styles.get(borderCity).fillColor,'#e3bd4f');
+    for (const owned of [broad, distantProvince, borderCity]) {
+        assert.equal(result.styles.get(owned).fillOpacity, 1);
+        assert.equal(result.styles.get(owned).stroke, false);
+    }
+    const controls = fs.readFileSync(require.resolve('../public/assets/map-controls.css'), 'utf8');
+    const paneOpacity = controls.match(/html\[data-map-performance="lite"\] \.leaflet-territory-pane\s*\{[^}]*opacity:\s*([\d.]+)/);
+    assert.ok(paneOpacity);
+    assert.equal(Number(paneOpacity[1]), 0.45);
+    assert.ok(Math.abs(result.styles.get(neutral).fillOpacity * Number(paneOpacity[1]) - 0.18) < 1e-10);
+});
+
+test('switching renderers removes stale territory paths and canvases without removing other map layers', () => {
+    class Path {
+        constructor(pane) { this.options = { pane }; }
+    }
+    class Renderer {
+        constructor(pane) { this.options = { pane }; }
+    }
+    const territory = new Path('territoryPane');
+    const fallbackRenderer = new Renderer('territoryPane');
+    const activeRenderer = new Renderer('territoryPane');
+    const river = new Path('riverPane');
+    const marker = { options: { pane: 'territoryPane' } };
+    const removed = [];
+    let groupCleared = false;
+    const context = vm.createContext({
+        L: { Path, Renderer },
+        territoryLayerGroup: { clearLayers() { groupCleared = true; } },
+        map: {
+            eachLayer(callback) { [fallbackRenderer, activeRenderer, river, territory, marker].forEach(callback); },
+            removeLayer(layer) { removed.push(layer); },
+        },
+        window: { _territoryRenderers: [activeRenderer] },
+    });
+    vm.runInContext(section('function clearLeafletTerritoryRender(', 'function territoryIntersectsView('), context);
+    context.clearLeafletTerritoryRender();
+    assert.equal(groupCleared, true);
+    assert.deepEqual(removed, [territory, fallbackRenderer, activeRenderer]);
+    assert.equal(context.window._territoryRenderers.length, 0);
 });
