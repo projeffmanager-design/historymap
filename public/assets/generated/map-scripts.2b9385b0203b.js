@@ -9910,13 +9910,17 @@ function invalidateCountryLookupCache() {
 
     // � [v3.9] 서버의 castle 마지막 수정 시각 조회 (초경량 API)
     async function fetchCastleVersion() {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 2000);
         try {
-            const res = await fetch('/api/castle/version');
+            const res = await fetch('/api/castle/version', { signal: controller.signal });
             if (!res.ok) return null;
             const data = await res.json();
             return data.lastModified || null;
         } catch (e) {
             return null; // 실패 시 캐시 그대로 사용
+        } finally {
+            clearTimeout(timeout);
         }
     }
 
@@ -10246,52 +10250,6 @@ function invalidateCountryLookupCache() {
         }
     }
     
-// 🎯 [v2.0.6] 로딩 상태 표시 함수 - 초기 로딩 화면 업데이트
-const loadingMessages = [
-    '[HISTORIA AI] 역사 데이터베이스 접속 중...',
-    '[HISTORIA AI] 삼국사기 원문 로드 완료...',
-    '[HISTORIA AI] 삼국유사 원문 로드 완료...',
-    '[HISTORIA AI] 고려사·조선왕조실록 연동 중...',
-    
-    '[분석] 고대 지명과 현대 지명 매칭 시작...',
-    '[분석] 압록강·요하 유역 지형 데이터 비교 중...',
-    '[분석] 고지도와 현대 위성지도 교차 검증 중...',
-    
-    '[탐지] 사료 간 거리 정보 불일치 발견...',
-    '[탐지] 이동 경로와 지리 정보 간 모순 발견...',
-    '[탐지] 기후 기록과 현 위치 간 오차 감지...',
-    
-    '[검증] 천문 기록 역산 시작...',
-    '[검증] 일식·혜성 관측 기록 비교 중...',
-    '[검증] 별자리 관측 위치 재계산 중...',
-    
-    '[검증] 고대 생태 환경 분석 중...',
-    '[검증] 호랑이·표범 서식 기록 대조 중...',
-    '[검증] 식생 분포와 사서 기록 비교 중...',
-    
-    '[AI 추론] 강역 데이터 재구성 중...',
-    '[AI 추론] 왕조별 행정구역 모델 생성 중...',
-    '[AI 추론] 교통망 및 군사 이동 경로 복원 중...',
-    
-    '[경고] 기존 통설과 충돌하는 데이터 발견...',
-    '[경고] 사료 해석 과정에서 누락 가능성 발견...',
-    '[경고] 추가 검증 프로세스 자동 실행...',
-    
-    '[재분석] 지명·생태·천문 데이터 통합 중...',
-    '[재분석] 사료 신뢰도 평가 중...',
-    '[재분석] 역사 서술 구조 재구성 중...',
-    
-    '[결론] 가장 높은 개연성을 가진 역사 모델 생성...',
-    '[결론] 역사 복원 신뢰도 92.4%...',
-    
-    '『기록된 역사』와 『실제 역사』의 간극을 탐색하는 중...',
-    '과거의 흔적들이 하나의 지도 위에서 연결되고 있습니다...',
-    '사료, 지형, 하늘과 땅이 같은 답을 가리키고 있습니다...',
-    
-    '역사의 안개가 걷히고 있습니다...',
-    '진실에 가장 가까운 지도가 곧 펼쳐집니다...'
-];
-    
     function showLoadingStatus(message, percent) {
         const messageEl = document.getElementById('loading-message-text');
         const progressBar = document.getElementById('loading-progress-bar-initial');
@@ -10307,66 +10265,7 @@ const loadingMessages = [
         }
     }
 
-    // 📊 가짜 진행률 — 실제 로딩과 무관하게 자연스럽게 채움
-    let _fakeProgress = 0;
-    let _fakeTimer = null;
-    let _loadingMsgIdx = 0;
-
-    function startFakeProgress(targetPercent = 90, intervalMs = 50) {
-        clearInterval(_fakeTimer);
-        _fakeProgress = 0;
-        _loadingMsgIdx = 0;
-        // 첫 메시지 즉시 표시
-        if (loadingMessages.length > 0) showLoadingStatus(loadingMessages[0], 0);
-        _fakeTimer = setInterval(() => {
-            if (_fakeProgress >= targetPercent) { clearInterval(_fakeTimer); return; }
-            const speed = _fakeProgress < 30 ? 2 : _fakeProgress < 60 ? 1 : 0.5;
-            _fakeProgress = Math.min(_fakeProgress + speed, targetPercent);
-            // 진행률에 맞춰 배열 메시지 순서대로 표시 (마지막 1개는 completeFakeProgress용으로 남김)
-            const msgCount = loadingMessages.length - 1;
-            const newIdx = Math.min(Math.floor((_fakeProgress / targetPercent) * msgCount), msgCount - 1);
-            if (newIdx !== _loadingMsgIdx) {
-                _loadingMsgIdx = newIdx;
-                showLoadingStatus(loadingMessages[_loadingMsgIdx], _fakeProgress);
-            } else {
-                showLoadingStatus(null, _fakeProgress);
-            }
-        }, intervalMs);
-
-        // 🚩 [자동 리프레시] 워치독 — 로딩이 20초 이상 걸리면 캐시 클리어 후 자동 새로고침
-        // #auto-reloaded 해시가 있으면 이미 한 번 시도했으므로 무한루프 방지
-        if (false && !window.location.hash.includes('auto-reloaded')) {
-            const LOADING_TIMEOUT_MS = 20000;
-            if (window._loadingWatchdog) clearTimeout(window._loadingWatchdog);
-            window._loadingWatchdog = setTimeout(() => {
-                console.warn(`⏰ [워치독] 로딩 ${LOADING_TIMEOUT_MS/1000}초 초과 — 캐시 클리어 후 자동 새로고침`);
-                // 로딩 화면에 안내 메시지 표시
-                showLoadingStatus('로딩이 지연되고 있어 자동으로 새로고침합니다...', 99);
-                // 캐시 클리어 (문제 원인일 수 있는 IndexedDB + localStorage)
-                try {
-                    localStorage.removeItem('countries_cache');
-                    localStorage.removeItem('countries_cache_time');
-                    localStorage.removeItem('countries_cache_version');
-                    if (window.indexedDB) {
-                        indexedDB.databases().then(dbs => dbs.forEach(db => indexedDB.deleteDatabase(db.name))).catch(()=>{});
-                    }
-                } catch(e) {}
-                setTimeout(() => {
-                    window.location.href = window.location.pathname + '?t=' + Date.now() + '#auto-reloaded';
-                }, 1500);
-            }, LOADING_TIMEOUT_MS);
-        }
-    }
-
-    function completeFakeProgress() {
-        clearInterval(_fakeTimer);
-        // 배열 마지막 메시지를 완료 시 표시
-        const lastMsg = loadingMessages[loadingMessages.length - 1] || '역사의 기록이 완성되었습니다.';
-        showLoadingStatus(lastMsg, 100);
-    }
-
-    // 첫 화면은 2D Leaflet이 아니라 3D 위성 Globe다. 데이터 캐시가 먼저 준비돼도
-    // Globe의 스타일·현재 화면 타일이 첫 렌더를 마치기 전에는 로딩 화면을 닫지 않는다.
+    // Keep the splash over the Globe until the initial historical view is painted.
     window._initialGlobeReady = window._initialGlobeReady === true;
     window._initialLoadingHideRequested = false;
     let _initialGlobeLoadingFallbackTimer = null;
@@ -10386,22 +10285,16 @@ const loadingMessages = [
         if (window._loadingStatusHidden) return;
         if (!window._initialGlobeReady && !window._prefer2dEditing) {
             window._initialLoadingHideRequested = true;
-            showLoadingStatus('3D 위성 지구본을 준비하고 있습니다...', Math.max(_fakeProgress, 96));
-            // 외부 타일 장애 시에도 사용자가 로딩 화면에 영구히 갇히지 않게 한다.
             if (!_initialGlobeLoadingFallbackTimer) {
+                showLoadingStatus('위성 지도 위에 영토와 지명을 표시하는 중입니다…', 96);
                 _initialGlobeLoadingFallbackTimer = setTimeout(() => {
-                    console.warn('⚠️ 3D 위성 지구본 준비 제한 시간 초과 — 현재 렌더 상태로 시작합니다.');
-                    window._initialGlobeReady = true;
-                    hideLoadingStatus();
+                    showLoadingStatus('지도 데이터 준비가 지연되고 있습니다. 잠시만 기다려 주세요.', 96);
                 }, 15000);
             }
             return;
         }
         window._loadingStatusHidden = true;
-        // 100% 채운 뒤 페이드아웃
-        completeFakeProgress();
-        // ✅ 로딩 완료 — 워치독 타이머 해제
-        if (window._loadingWatchdog) { clearTimeout(window._loadingWatchdog); window._loadingWatchdog = null; }
+        showLoadingStatus('지도가 준비되었습니다.', 100);
         // 🚀 [v2.0.6] 초기 로딩 화면 제거
         const initialScreen = document.getElementById('initial-loading-screen');
         if (initialScreen) {
@@ -10423,8 +10316,7 @@ const loadingMessages = [
       const startTime = performance.now();
       
       try {
-      // 🎯 로딩 시작 — 가짜 진행률 즉시 가동 (캐시 유무 무관)
-      startFakeProgress(90, 50);
+      showLoadingStatus('저장된 지도 데이터를 확인하는 중입니다…', 12);
 
       // 🎯 [핵심] 캐시 데이터 먼저 확인 (초기화 전에!)
       const cachedCountries = localStorage.getItem('countries_cache');
@@ -10588,6 +10480,7 @@ const loadingMessages = [
       }
 
       // ===== 🚀 [1단계] 레이어 설정 우선 로드 (0-5%) =====
+          if (!window._initialLoadingHideRequested) showLoadingStatus('지도 설정을 불러오는 중입니다…', 32);
           const layerSettings = await loadLayerSettings();
           // 🚩 [게스트] guest-mode 클래스만 추가, activityFeed는 강제 ON (서긍 입청 소식 표시)
           try {
@@ -10611,6 +10504,7 @@ const loadingMessages = [
           // 🚀 [최적화] history, castles 제외 - 지도 렌더링 후 백그라운드 로드
           
           // 🚀 [최적화 v2.1.2] countries 캐시가 있으면 네트워크 요청 스킵!
+          if (!window._initialLoadingHideRequested) showLoadingStatus('국가 정보를 불러오는 중입니다…', 52);
           const countriesAlreadyLoaded = countries.length > 0;
           
           // 🚩 [수정] 캐시 사용 시에도 백그라운드에서 flag/color 변경 감지 → 자동 갱신
@@ -10751,6 +10645,7 @@ const loadingMessages = [
           if (layerVisibility.territoryPolygon) {
               // 캐시가 없으면 필수 로딩
               if (territories.length === 0) {
+                  if (!window._initialLoadingHideRequested) showLoadingStatus('현재 화면의 영토를 불러오는 중입니다…', 72);
                   console.log('🗺️ 영토 데이터 필수 로딩 시작... (빈 지도 방지)');
                   const territoryStartTime = performance.now();
                   try {
@@ -10764,17 +10659,11 @@ const loadingMessages = [
                       
                       requestUpdateMap();
                       console.log('🗺️ [즉시 렌더링] 영토 데이터로 지도 렌더링 예약');
-                      // 큰 폴리곤의 IndexedDB structured-clone은 모바일 메인 스레드를
-                      // 오래 점유한다. 첫 지도 렌더와 입력을 막지 않도록 유휴 시점에 저장한다.
+                      // Cache writes must not delay opening a map whose data is ready.
                       if (territories.length > 0) {
-                          if (mobileFirstPaint) {
-                              setTimeout(() => {
-                                  defer(() => { void saveTerritoriesCache(territories).catch(error =>
-                                      console.warn('모바일 영토 캐시 저장 실패:', error)); }, 20000);
-                              }, 10000);
-                          } else {
-                              await saveTerritoriesCache(territories);
-                          }
+                          setTimeout(() => {
+                              defer(() => { void saveTerritoriesCache(territories); });
+                          }, mobileFirstPaint ? 10000 : 3000);
                       }
                   } catch (error) {
                       console.error('❌ 영토 데이터 로딩 실패:', error);
@@ -11147,6 +11036,7 @@ const loadingMessages = [
           
           // 🚀 territories 캐시 있으면 100ms, 없으면 300ms 후 첫 확인
           if (!window._loadingStatusHidden) {
+              if (!window._initialLoadingHideRequested) showLoadingStatus('영토와 지명 표식을 그리는 중입니다…', 88);
               setTimeout(checkTerritoriesRendered, territories.length > 0 ? 100 : 300);
           }
           
@@ -30611,6 +30501,7 @@ kingSelect.addEventListener('change', () => {
             let _refreshLayersTimer = null;
             let _styleReloadGeneration = 0;
             let _markerRenderGeneration = 0;
+            let _completedMarkerRenderGeneration = -1;
             let _mobileSymbolEventsSetup = false;
             let _mobileSymbolDataKey = null;
             let _waitingForStyleLoad = false;
@@ -30636,10 +30527,16 @@ kingSelect.addEventListener('change', () => {
                 if (!MapRuntime.canRefreshStyle(mlMap)) {
                     if (!_waitingForStyleLoad) {
                         _waitingForStyleLoad = true;
-                        mlMap.once('style.load', () => {
+                        const waitingMap = mlMap;
+                        // style.load may already have fired while tile requests
+                        // still make isStyleLoaded() false.
+                        const refreshWhenStyleReady = () => {
+                            if (!MapRuntime.canRefreshStyle(waitingMap)) return;
+                            waitingMap.off('render', refreshWhenStyleReady);
                             _waitingForStyleLoad = false;
-                            refreshLayers();
-                        });
+                            if (waitingMap === mlMap && window._is3dMode) refreshLayers();
+                        };
+                        waitingMap.on('render', refreshWhenStyleReady);
                     }
                     return;
                 }
@@ -32021,9 +31918,14 @@ kingSelect.addEventListener('change', () => {
                     }
                     _chunkIdx = end;
                     if (_chunkIdx < _toCreate.length) requestAnimationFrame(_renderNextChunk);
-                    else _updateMarkerZoomScale();
+                    else {
+                        _updateMarkerZoomScale();
+                        _completedMarkerRenderGeneration = _thisMarkerRenderGeneration;
+                        if (!window._initialGlobeReady) _m.triggerRepaint();
+                    }
                 };
                 if (_toCreate.length > 0) requestAnimationFrame(_renderNextChunk);
+                else _completedMarkerRenderGeneration = _thisMarkerRenderGeneration;
 
                 // ── 3D 국가명 라벨 렌더링 (2D renderMacroCountryNames와 동일 로직) ──
                 const _showCountryLabel = (typeof layerVisibility === 'undefined') || layerVisibility.countryLabel !== false;
@@ -33577,16 +33479,37 @@ kingSelect.addEventListener('change', () => {
                             requestAnimationFrame(() => window._force3dTerritoryRefresh?.());
                             _schedule3dHeroPins(true);
                             if (window._refresh3dPopulation) window._refresh3dPopulation();
-                            // MapLibre load는 스타일 정의만 준비된 시점이다. 현재 화면의
-                            // 위성 타일까지 그린 첫 idle에서 영토 source를 재확인하고,
-                            // repaint 프레임 뒤 초기 로딩 화면을 해제한다.
-                            mlMap.once('idle', () => {
-                                window._force3dTerritoryRefresh?.();
-                                requestAnimationFrame(() => {
-                                    mlMap.triggerRepaint();
-                                    requestAnimationFrame(() => window._markInitialGlobeReady?.());
-                                });
-                            });
+                            // A raster frame alone can still have an empty historical map.
+                            const initialMap = mlMap;
+                            const finishInitialGlobe = () => {
+                                if (!window._is3dMode || isLiteMap() || window._initialGlobeReady) {
+                                    initialMap.off('render', finishInitialGlobe);
+                                    return;
+                                }
+                                const basemap = window._historyGlobeBasemap;
+                                const requiredSources = basemap === 'night' ? ['history-globe-night-source']
+                                    : basemap === 'terrain' ? ['history-globe-satellite-source', 'dem']
+                                    : basemap === 'satellite' ? ['history-globe-satellite-source'] : [];
+                                if (requiredSources.some(id => !initialMap.getSource(id) || !initialMap.isSourceLoaded(id))) return;
+                                const data = window._3dTerritoryData;
+                                const territoryReady = !layerVisibility.territoryPolygon || (
+                                    territories.length > 0 && data && _lastTerritoryDataRef === data &&
+                                    ['country', 'province', 'city'].every(level => {
+                                        const id = `territories-${level}`;
+                                        return !data[level]?.length || (initialMap.getSource(id) && initialMap.isSourceLoaded(id));
+                                    })
+                                );
+                                const needsMarkers = layerVisibility.city || layerVisibility.countryLabel
+                                    || layerVisibility.placeLabel || layerVisibility.military || layerVisibility.ethnicLabel;
+                                const markersReady = !needsMarkers || (
+                                    castles.length > 0 && _lastMarkerDataRef === window._3dCastleData &&
+                                    _completedMarkerRenderGeneration === _markerRenderGeneration
+                                );
+                                if (!territoryReady || !markersReady) return;
+                                initialMap.off('render', finishInitialGlobe);
+                                window._markInitialGlobeReady?.();
+                            };
+                            initialMap.on('render', finishInitialGlobe);
                         });
                     } else {
                         const c = map.getCenter();

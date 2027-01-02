@@ -554,15 +554,42 @@
             });
         }
 
-        // ✕ 닫기 버튼
+        const activityToggle = document.getElementById('activity-feed-topbar-btn');
+        const feedCheckbox = document.getElementById('menu-layer-activity-feed');
         const closeBtn = document.getElementById('activity-feed-close');
-        if (closeBtn) {
-            closeBtn.addEventListener('click', function() {
-                const panel = document.getElementById('activity-feed-panel');
-                if (panel) panel.style.display = 'none';
-                const cb = document.getElementById('menu-layer-activity-feed');
-                if (cb) { cb.checked = false; cb.dispatchEvent(new Event('change')); }
+
+        function syncActivityToggle() {
+            const visible = getComputedStyle(activityPanel).display !== 'none';
+            activityToggle?.setAttribute('aria-expanded', String(visible));
+            if (!visible) window.releaseAppPanel?.(activityPanel);
+            return visible;
+        }
+
+        function setActivityVisible(visible) {
+            if (feedCheckbox) {
+                feedCheckbox.checked = visible;
+                feedCheckbox.dispatchEvent(new Event('change'));
+            } else {
+                activityPanel.style.display = visible ? '' : 'none';
+            }
+            if (syncActivityToggle() && visible) window.bringAppPanelToFront?.(activityPanel);
+        }
+
+        if (activityPanel) {
+            activityToggle?.addEventListener('click', () => {
+                if (document.body.classList.contains('guest-mode')) return;
+                const visible = !syncActivityToggle();
+                setActivityVisible(visible);
+                if (visible) void fetchLogs();
             });
+            closeBtn?.addEventListener('click', () => {
+                setActivityVisible(false);
+                if (activityToggle?.getClientRects().length) activityToggle.focus();
+            });
+            const observer = new MutationObserver(syncActivityToggle);
+            observer.observe(activityPanel, { attributes:true, attributeFilter:['style'] });
+            observer.observe(document.body, { attributes:true, attributeFilter:['class'] });
+            syncActivityToggle();
         }
 
     });

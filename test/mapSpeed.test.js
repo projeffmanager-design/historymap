@@ -70,8 +70,26 @@ test('pending background tiles never stall year refresh after historical sources
  assert.equal(canRefreshStyle({isStyleLoaded:()=>false,getSource:()=>undefined}),false);
  assert.equal(canRefreshStyle({isStyleLoaded:()=>true}),true);
  assert.equal(canRefreshStyle({isStyleLoaded:()=>false,getSource:id=>id==='territories-country'?{}:undefined}),true);
- const body=section('            function _refreshLayersThrottled()', '            // updateMap() 완료 후 자동 호출');
- assert.match(body,/MapRuntime.canRefreshStyle\(mlMap\)/);assert.match(body,/once\('style.load'/);
+ const body=section('            function _refreshLayersThrottled()', '                const { year, month }');
+ let loaded=false, refreshes=0, listener;
+ const context=vm.createContext({
+     MapRuntime:{canRefreshStyle}, _waitingForStyleLoad:false, window:{_is3dMode:true},
+     mlMap:{
+         isStyleLoaded:()=>loaded,
+         on(event, callback){assert.equal(event,'render');assert.equal(listener,undefined);listener=callback;},
+         off(event, callback){assert.equal(event,'render');assert.equal(listener,callback);listener=undefined;},
+     },
+     refreshLayers(){refreshes++;},
+ });
+ vm.runInContext(body+'}',context);
+ context._refreshLayersThrottled();
+ context._refreshLayersThrottled();
+ listener();
+ assert.equal(refreshes,0);
+ loaded=true;
+ listener();
+ assert.equal(refreshes,1);
+ assert.equal(listener,undefined);
 });
 
 test('territory uploads skip identical snapshots while keeping style, source replacement and edits fresh',()=>{

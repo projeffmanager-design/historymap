@@ -665,6 +665,7 @@
             if (!missionPanel || missionPanel.hidden) return;
             const hadFocus = missionPanel.contains(document.activeElement);
             missionPanel.hidden = true;
+            delete missionPanel.dataset.articleComparison;
             if (restoreFocus && hadFocus && previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
         }
 
@@ -862,18 +863,19 @@
             return typeof id === 'string' && /^[a-f\d]{24}$/i.test(id) && ['source', 'history'].includes(type);
         }
 
-        async function openMissionArticle(id, type) {
+        async function openMissionArticle(id, type, comparisonPanel = null) {
             try {
                 const route = type === 'source' ? '/source-records/' : '/history/';
                 const [article] = await Promise.all([api(route + encodeURIComponent(id)), whenMapReady()]);
                 if (!window.openLinkedHistoryRecord) throw new Error('역사 기록을 아직 열 수 없습니다.');
-                closeMission(false);
+                if (comparisonPanel && !comparisonPanel.hidden) comparisonPanel.dataset.articleComparison = '';
                 guide.close();
                 await window.openLinkedHistoryRecord({ id, type, year:article.year, month:article.month,
                     title:article.event_name || article.title });
             } catch (error) {
+                if (comparisonPanel) delete comparisonPanel.dataset.articleComparison;
                 guide.show({ title:'해당 기사를 열 수 없습니다', message:error.message,
-                    actions:[{ label:'다시 시도', run:() => openMissionArticle(id, type), primary:true }] });
+                    actions:[{ label:'다시 시도', run:() => openMissionArticle(id, type, comparisonPanel), primary:true }] });
             }
         }
 
@@ -906,7 +908,7 @@
                 openWorkPanel(null, { opinions: true });
             } else if (event.data?.type === 'historian-office:open-article'
                 && !missionPanel.hidden && validArticle(event.data.id, event.data.articleType)) {
-                void openMissionArticle(event.data.id, event.data.articleType);
+                void openMissionArticle(event.data.id, event.data.articleType, missionPanel);
             } else if (event.data?.type === 'historian-office:pick-location') {
                 pickMissionLocation(event.data.id);
             } else if (event.data?.type === 'historian-office:show-pin' && /^[a-f\d]{24}$/i.test(event.data.id)) {
